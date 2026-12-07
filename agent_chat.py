@@ -85,6 +85,67 @@ class AgentConflict(ValueError):
 
 MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 MODEL_TTL = 600
+MODES = ("agent", "plan", "autopilot")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+PERMISSIONS = ("allow-all", "ask")
+SKILL_HINT = "instructions for the skill"
+
+# How the hub handles each Copilot CLI slash command (reviewed against Copilot CLI 1.0.121's ACP
+# `available_commands_update`). native = a hub control replaces it (`action` names the control);
+# prompt = sent verbatim as the turn's prompt (ACP semantics; output arrives as the reply);
+# unsupported = shown disabled with the reason. Unknown/new commands default to prompt.
+_UNSUPPORTED_HOST = "Changes Copilot CLI configuration shared by every session on this machine; use a terminal."
+COMMAND_SUPPORT = {
+    "model": {"support": "native", "action": "model",
+              "reason": "Use the model selector; it applies from the next turn."},
+    "allow-all": {"support": "native", "action": "permission",
+                  "reason": "Use the permission selector (allow-all or ask)."},
+    "permissions": {"support": "native", "action": "permission",
+                    "reason": "Use the permission selector (allow-all or ask)."},
+    "autopilot": {"support": "native", "action": "mode",
+                  "reason": "Use the mode selector (agent, plan, autopilot)."},
+    "plan": {"support": "prompt", "action": "mode",
+             "reason": "Sent as a planning request; switch the thread to plan mode with the mode selector."},
+    "context": {"support": "prompt", "action": "context",
+                "reason": "Runs Copilot's /context; the header meter shows the live usage."},
+    "compact": {"support": "prompt"},
+    "blame": {"support": "prompt"},
+    "chronicle": {"support": "prompt"},
+    "env": {"support": "prompt"},
+    "fleet": {"support": "prompt"},
+    "init": {"support": "prompt"},
+    "list-dirs": {"support": "prompt"},
+    "memory": {"support": "prompt"},
+    "rename": {"support": "prompt", "reason": "Renames the Copilot session, not the hub thread title."},
+    "research": {"support": "prompt"},
+    "reset-allowed-tools": {"support": "prompt"},
+    "review": {"support": "prompt"},
+    "rubber-duck": {"support": "prompt"},
+    "security-review": {"support": "prompt"},
+    "session": {"support": "prompt"},
+    "skills": {"support": "prompt"},
+    "subconscious": {"support": "prompt"},
+    "usage": {"support": "prompt"},
+    "cwd": {"support": "unsupported",
+            "reason": "The hub runs each thread in its project folder; changing it would not survive a host restart."},
+    "add-dir": {"support": "unsupported",
+                "reason": "Directory grants live in the Copilot process and are lost when the hub recycles it."},
+    "every": {"support": "unsupported",
+              "reason": "Copilot schedules die when the hub recycles an idle agent; use hub waits (schedule_wakeup)."},
+    "after": {"support": "unsupported",
+              "reason": "Copilot schedules die when the hub recycles an idle agent; use hub waits (schedule_wakeup)."},
+    "index": {"support": "unsupported", "reason": "Interactive worktree index maintenance; run it in a terminal."},
+    "mcp": {"support": "unsupported", "reason": _UNSUPPORTED_HOST},
+    "plugin": {"support": "unsupported", "reason": _UNSUPPORTED_HOST},
+    "sandbox": {"support": "unsupported", "reason": _UNSUPPORTED_HOST},
+    "remote": {"support": "unsupported",
+               "reason": "Remote control from GitHub web/mobile would compete with the hub for this session."},
+    "share": {"support": "unsupported", "reason": "Publishing private hub threads to GitHub is disabled."},
+}
+HUB_COMMANDS = {
+    "stop": {"description": "Stop the running turn", "hint": "", "support": "native", "action": "stop"},
+    "new": {"description": "Start a new thread", "hint": "", "support": "native", "action": "new"},
+}
 
 
 def normalize_backend(value, default=""):
@@ -333,7 +394,42 @@ class AgentStore:
                 db.execute("ALTER TABLE threads ADD COLUMN parent INTEGER")
             if not any(row["name"] == "backend" for row in db.execute("PRAGMA table_info(threads)")):
                 db.execute("ALTER TABLE threads ADD COLUMN backend TEXT NOT NULL DEFAULT ''")
+            added = self._add_columns(db, "events", (
+                ("call_id", "TEXT NOT NULL DEFAULT ''"), ("parent", "TEXT NOT NULL DEFAULT ''"),
+                ("agent", "TEXT NOT NULL DEFAULT ''"), ("status", "TEXT NOT NULL DEFAULT ''"),
+                ("data", "TEXT NOT NULL DEFAULT ''"), ("updated", "REAL")))
+            if "updated" in added:
+                db.execute("UPDATE events SET updated=created WHERE updated IS NULL")
+            self._add_columns(db, "threads", (
+                ("mode", "TEXT NOT NULL DEFAULT ''"), ("effort", "TEXT NOT NULL DEFAULT ''"),
+                ("permission", "TEXT NOT NULL DEFAULT 'allow-all'"), ("context", "TEXT NOT NULL DEFAULT ''"),
+                ("commands", "TEXT NOT NULL DEFAULT ''"), ("config", "TEXT NOT NULL DEFAULT ''")))
+            self._add_columns(db, "jobs", (
+                ("draft", "TEXT NOT NULL DEFAULT ''"), ("draft_at", "REAL"),
+                ("resume", "INTEGER NOT NULL DEFAULT 0")))
+            db.executescript("""
+                CREATE INDEX IF NOT EXISTS events_updated ON events(thread, updated);
+                CREATE INDEX IF NOT EXISTS events_call ON events(job, kind, call_id) WHERE call_id<>'';
+                CREATE TABLE IF NOT EXISTS approvals (
+                    id INTEGER PRIMARY KEY, thread INTEGER NOT NULL REFERENCES threads(id),
+                    job INTEGER NOT NULL REFERENCES jobs(id), call_id TEXT NOT NULL DEFAULT '',
+                    type TEXT NOT NULL, request TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
+                    answer TEXT NOT NULL DEFAULT '', created REAL NOT NULL, answered REAL);
+                CREATE INDEX IF NOT EXISTS approvals_thread ON approvals(thread, state);
+                CREATE TABLE IF NOT EXISTS cache (
+                    key TEXT PRIMARY KEY, value TEXT NOT NULL, updated REAL NOT NULL);
+            """)
         os.chmod(self.path, 0o600)
+
+    @staticmethod
+    def _add_columns(db, table, columns):
+        present = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
+        added = []
+        for name, declaration in columns:
+            if name not in present:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
+                added.append(name)
+        return added
 
     def executable_for(self, backend=None):
         kind = normalize_backend(backend, self.backend)
@@ -412,11 +508,224 @@ class AgentStore:
         return dict(row)
 
     @staticmethod
+    def _stamp(db, thread):
+        """A per-thread strictly increasing `updated` value so `since` cursors never skip a committed row."""
+        latest = db.execute("SELECT max(updated) FROM events WHERE thread=?", (thread,)).fetchone()[0] or 0.0
+        return max(time.time(), latest + 1e-6)
+
+    @staticmethod
     def _event(db, job, kind, text):
-        db.execute(
-            "INSERT INTO events(thread,job,kind,text,created) VALUES(?,?,?,?,?)",
-            (job["thread"], job["id"], kind, text, time.time()),
-        )
+        now = AgentStore._stamp(db, job["thread"])
+        return db.execute(
+            "INSERT INTO events(thread,job,kind,text,created,updated) VALUES(?,?,?,?,?,?)",
+            (job["thread"], job["id"], kind, text, time.time(), now),
+        ).lastrowid
+
+    def _scrub(self, value):
+        if isinstance(value, str):
+            return value.replace(self.key, "[operator key redacted]")
+        if isinstance(value, dict):
+            return {key: self._scrub(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [self._scrub(item) for item in value]
+        return value
+
+    def record(self, job, kind, call_id, text=None, status=None, data=None, agent=None, parent=None, replace=False):
+        """Insert or update the one structured event for (job, kind, call_id); `data` merges shallowly.
+
+        Returns the event id. Every write bumps `updated`, which drives `since` deltas and the SSE stream.
+        """
+        call_id = str(call_id or "")[:200]
+        if not call_id:
+            raise ValueError("A call id is required for structured events.")
+        with self.transaction() as db:
+            row = db.execute("SELECT id,data FROM events WHERE job=? AND kind=? AND call_id=? ORDER BY id DESC LIMIT 1",
+                             (job["id"], kind, call_id)).fetchone()
+            merged = None
+            if data is not None:
+                previous = {}
+                if row and row["data"] and not replace:
+                    try:
+                        previous = json.loads(row["data"])
+                    except ValueError:
+                        previous = {}
+                merged = {**previous, **self._scrub(data)} if isinstance(previous, dict) else self._scrub(data)
+                encoded = json.dumps(merged, ensure_ascii=False)
+                if len(encoded) > 200000:
+                    merged = {key: value for key, value in merged.items() if key not in ("input", "output", "diffs")}
+                    merged["truncated"] = True
+                    encoded = json.dumps(merged, ensure_ascii=False)
+            now = self._stamp(db, job["thread"])
+            if text is not None:
+                text = self._scrub(str(text))[:16000]
+            if row:
+                sets, params = ["updated=?"], [now]
+                for column, value in (("text", text), ("status", status), ("agent", agent), ("parent", parent)):
+                    if value is not None:
+                        sets.append(f"{column}=?")
+                        params.append(str(value))
+                if merged is not None:
+                    sets.append("data=?")
+                    params.append(encoded)
+                db.execute(f"UPDATE events SET {','.join(sets)} WHERE id=?", (*params, row["id"]))
+                return row["id"]
+            return db.execute(
+                "INSERT INTO events(thread,job,kind,text,created,call_id,parent,agent,status,data,updated) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (job["thread"], job["id"], kind, text or "", time.time(), call_id, str(parent or ""),
+                 str(agent or ""), str(status or ""), encoded if merged is not None else "", now),
+            ).lastrowid
+
+    def has_event(self, thread_id, kind, text):
+        with self.connect() as db:
+            return db.execute("SELECT 1 FROM events WHERE thread=? AND kind=? AND text=? LIMIT 1",
+                              (thread_id, kind, text.replace(self.key, "[operator key redacted]"))).fetchone() is not None
+
+    def set_draft(self, job, text):
+        with self.connect() as db:
+            db.execute("UPDATE jobs SET draft=?,draft_at=? WHERE id=? AND status IN ('running','cancelling')",
+                       (self._scrub(text or "")[-64000:], time.time(), job["id"]))
+
+    def set_job_token(self, job, token):
+        """Point the running job at the token baked into a long-lived ACP host's environment."""
+        with self.connect() as db:
+            db.execute("UPDATE jobs SET token=? WHERE id=?", (token, job["id"]))
+        job["token"] = token
+
+    def set_snapshot(self, thread_id, **fields):
+        """Store runtime snapshots (context, commands, config) for a thread as JSON."""
+        allowed = {"context", "commands", "config"}
+        values = {key: json.dumps(value, ensure_ascii=False) if value is not None else ""
+                  for key, value in fields.items() if key in allowed}
+        if not values:
+            return
+        with self.connect() as db:
+            db.execute(f"UPDATE threads SET {','.join(f'{key}=?' for key in values)} WHERE id=?",
+                       (*values.values(), thread_id))
+
+    def set_cache(self, key, value):
+        with self.connect() as db:
+            db.execute("INSERT INTO cache(key,value,updated) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET "
+                       "value=excluded.value,updated=excluded.updated", (key, json.dumps(value), time.time()))
+
+    def get_cache(self, key, default=None):
+        with self.connect() as db:
+            row = db.execute("SELECT value FROM cache WHERE key=?", (key,)).fetchone()
+        if not row:
+            return default
+        try:
+            return json.loads(row["value"])
+        except ValueError:
+            return default
+
+    def notify(self, thread_id, title, message="", level="info"):
+        """Post a `notify` event (toast + browser notification) on the thread's latest job."""
+        if level not in ("info", "success", "warning", "error"):
+            level = "info"
+        title = str(title or "").strip()[:200]
+        if not title:
+            raise ValueError("A notification title is required.")
+        with self.connect() as db:
+            job = db.execute("SELECT id FROM jobs WHERE thread=? ORDER BY id DESC LIMIT 1", (thread_id,)).fetchone()
+        if not job:
+            raise ValueError("This thread has no turn to attach a notification to.")
+        payload = {"title": title, "message": str(message or "")[:4000], "level": level}
+        return self.record({"thread": thread_id, "id": job["id"]}, "notify", "notify:" + uuid.uuid4().hex[:12],
+                           text=json.dumps(payload, ensure_ascii=False), status=level, data=payload)
+
+    # -- approvals ---------------------------------------------------------------------------------
+    @staticmethod
+    def _approval_view(row):
+        view = dict(row)
+        for key in ("request", "answer"):
+            try:
+                view[key] = json.loads(view[key]) if view[key] else None
+            except ValueError:
+                view[key] = None
+        return view
+
+    def create_approval(self, job, kind, call_id, request):
+        if kind not in ("permission", "question"):
+            raise ValueError("Unknown approval type.")
+        with self.connect() as db:
+            number = db.execute(
+                "INSERT INTO approvals(thread,job,call_id,type,request,created) VALUES(?,?,?,?,?,?)",
+                (job["thread"], job["id"], str(call_id or "")[:200], kind,
+                 json.dumps(self._scrub(request), ensure_ascii=False), time.time())).lastrowid
+            return self._approval_view(db.execute("SELECT * FROM approvals WHERE id=?", (number,)).fetchone())
+
+    def approval(self, approval_id):
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM approvals WHERE id=?", (approval_id,)).fetchone()
+        return self._approval_view(row) if row else None
+
+    def pending_approvals(self, thread_id, db=None):
+        if db is None:
+            with self.connect() as db:
+                return self.pending_approvals(thread_id, db)
+        return [self._approval_view(row) for row in db.execute(
+            "SELECT * FROM approvals WHERE thread=? AND state='pending' ORDER BY id", (thread_id,))]
+
+    def settle_approval(self, approval_id, state, answer=None):
+        """Close a pending approval (worker side: expiry/cancel). Returns True when it was still pending."""
+        with self.connect() as db:
+            return db.execute(
+                "UPDATE approvals SET state=?,answer=?,answered=? WHERE id=? AND state='pending'",
+                (state, json.dumps(answer) if answer is not None else "", time.time(), approval_id)).rowcount == 1
+
+    @staticmethod
+    def _check_answer(schema, answer):
+        if not isinstance(answer, dict):
+            raise ValueError("answer must be an object.")
+        schema = schema if isinstance(schema, dict) else {}
+        properties = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+        for name in schema.get("required") if isinstance(schema.get("required"), list) else []:
+            if answer.get(name) in (None, ""):
+                raise ValueError(f"'{name}' is required.")
+        types = {"string": str, "boolean": bool, "integer": int, "number": (int, float)}
+        for name, value in answer.items():
+            spec = properties.get(name)
+            if not isinstance(spec, dict):
+                raise ValueError(f"Unknown field '{name}'.")
+            expected = types.get(spec.get("type"))
+            if expected and (not isinstance(value, expected) or
+                             (spec.get("type") in ("integer", "number") and isinstance(value, bool))):
+                raise ValueError(f"'{name}' must be a {spec.get('type')}.")
+            choices = spec.get("enum") or [item.get("const") for item in spec.get("oneOf") or []
+                                           if isinstance(item, dict) and "const" in item]
+            if choices and value not in choices:
+                raise ValueError(f"'{name}' must be one of the offered choices.")
+            if isinstance(value, str) and len(value) > 20000:
+                raise ValueError(f"'{name}' is too long.")
+
+    def answer_approval(self, thread_id, approval_id, body):
+        """Operator decision from the API: {option_id} | {answer:{...}} | {decline:true} | {cancel:true}."""
+        if not isinstance(body, dict):
+            raise ValueError("Expected a JSON object.")
+        with self.transaction() as db:
+            row = db.execute("SELECT * FROM approvals WHERE id=? AND thread=?", (approval_id, thread_id)).fetchone()
+            if not row:
+                raise ValueError("Approval not found.")
+            approval = self._approval_view(row)
+            if approval["state"] != "pending":
+                raise AgentConflict("This request was already answered or has expired.")
+            request = approval["request"] or {}
+            if body.get("cancel") is True:
+                answer = {"action": "cancel"}
+            elif approval["type"] == "permission":
+                option = body.get("option_id")
+                offered = [item.get("optionId") for item in request.get("options") or [] if isinstance(item, dict)]
+                if not isinstance(option, str) or option not in offered:
+                    raise ValueError("option_id must be one of the offered options.")
+                answer = {"option_id": option}
+            elif body.get("decline") is True:
+                answer = {"action": "decline"}
+            else:
+                self._check_answer(request.get("requestedSchema") or {}, body.get("answer"))
+                answer = {"action": "accept", "content": body["answer"]}
+            db.execute("UPDATE approvals SET state='answered',answer=?,answered=? WHERE id=?",
+                       (json.dumps(answer, ensure_ascii=False), time.time(), approval_id))
+            return self._approval_view(db.execute("SELECT * FROM approvals WHERE id=?", (approval_id,)).fetchone())
 
     @staticmethod
     def _cancel(db, where, params, reason):
@@ -560,7 +869,7 @@ class AgentStore:
                 "INSERT INTO threads(channel,title,session_id,created,model,project,backend) VALUES(?,?,?,?,?,?,?)",
                 (channel, title, str(uuid.uuid4()), time.time(), model, project, backend),
             )
-            return self._thread(db, cursor.lastrowid)
+            return self.thread_view(self._thread(db, cursor.lastrowid))
 
     def attach_agent(self, thread_id, project, role="", backend=""):
         """Tag an existing thread with a project; optionally make it the project's Astra."""
@@ -633,24 +942,185 @@ class AgentStore:
             count += 1
         return count
 
-    def thread(self, thread_id, before=None):
+    @staticmethod
+    def _event_view(row):
+        view = dict(row)
+        raw = view.get("data")
+        try:
+            view["data"] = json.loads(raw) if raw else None
+        except ValueError:
+            view["data"] = None
+        for key in ("call_id", "parent", "agent", "status"):
+            view[key] = view.get(key) or ""
+        view["updated"] = view.get("updated") or view.get("created")
+        return view
+
+    @staticmethod
+    def thread_view(row):
+        view = dict(row)
+        for key in ("context", "config"):
+            try:
+                view[key] = json.loads(view[key]) if view.get(key) else None
+            except ValueError:
+                view[key] = None
+        try:
+            view["commands"] = json.loads(view["commands"]) if view.get("commands") else []
+        except ValueError:
+            view["commands"] = []
+        view.setdefault("permission", "allow-all")
+        return view
+
+    @staticmethod
+    def _live(db, thread_id):
+        row = db.execute("SELECT id,draft,draft_at FROM jobs WHERE thread=? AND status IN ('running','cancelling') "
+                         "ORDER BY id DESC LIMIT 1", (thread_id,)).fetchone()
+        if not row or not row["draft"]:
+            return None
+        return {"job": row["id"], "text": row["draft"], "at": row["draft_at"]}
+
+    @staticmethod
+    def _cursor(db, thread_id):
+        return db.execute("SELECT coalesce(max(updated),0) FROM events WHERE thread=?", (thread_id,)).fetchone()[0]
+
+    def changed_events(self, db, thread_id, since, limit=500):
+        """Rows updated after `since` (oldest changes first, returned in id order) and the exact next cursor.
+
+        `updated` is strictly increasing per thread, so the cursor never skips a row even when `limit` truncates.
+        """
+        rows = [self._event_view(row) for row in db.execute(
+            "SELECT * FROM events WHERE thread=? AND updated>? ORDER BY updated LIMIT ?", (thread_id, since, limit))]
+        cursor = max([since] + [row["updated"] or 0 for row in rows])
+        return sorted(rows, key=lambda row: row["id"]), cursor
+
+    def thread(self, thread_id, before=None, since=None):
         with self.connect() as db:
             thread = self._thread(db, thread_id)
             messages = db.execute("SELECT * FROM messages WHERE thread=? ORDER BY id", (thread_id,))
-            bound = before or 2**63 - 1
-            events = list(db.execute(
-                "SELECT * FROM events WHERE thread=? AND id<? ORDER BY id DESC LIMIT 201",
-                (thread_id, bound),
-            ))
+            cursor = self._cursor(db, thread_id)
+            if since is not None:
+                (shown, cursor), older = self.changed_events(db, thread_id, since), False
+            else:
+                bound = before or 2**63 - 1
+                events = list(db.execute(
+                    "SELECT * FROM events WHERE thread=? AND id<? ORDER BY id DESC LIMIT 201",
+                    (thread_id, bound),
+                ))
+                shown = [self._event_view(row) for row in reversed(events[:200])]
+                older = len(events) > 200
             return {
-                "thread": thread, "messages": [dict(row) for row in messages],
-                "events": [dict(row) for row in reversed(events[:200])],
-                "has_older_events": len(events) > 200,
+                "thread": self.thread_view(thread), "messages": [dict(row) for row in messages],
+                "events": shown,
+                "has_older_events": older,
                 **self.watch_overview(db, thread_id),
-                "jobs": [dict(row) for row in db.execute(
+                "jobs": [{key: value for key, value in dict(row).items() if key != "draft"} for row in db.execute(
                     "SELECT * FROM jobs WHERE thread=? ORDER BY id", (thread_id,)
                 )],
+                "cursor": cursor,
+                "live": self._live(db, thread_id),
+                "approvals": self.pending_approvals(thread_id, db),
             }
+
+    def stream_state(self, thread_id, since, last_message):
+        """One cheap poll for the SSE stream: changed events plus the small state needed to detect changes."""
+        with self.connect() as db:
+            thread = self._thread(db, thread_id)
+            events, cursor = self.changed_events(db, thread_id, since)
+            return {
+                "thread": self.thread_view(thread),
+                "cursor": cursor,
+                "events": events,
+                "messages": [dict(row) for row in db.execute(
+                    "SELECT * FROM messages WHERE thread=? AND id>? ORDER BY id", (thread_id, last_message))],
+                "jobs": [dict(row) for row in db.execute(
+                    "SELECT id,thread,message,status,created,finished,error,resume FROM jobs WHERE thread=? ORDER BY id",
+                    (thread_id,))],
+                "live": self._live(db, thread_id),
+                "approvals": self.pending_approvals(thread_id, db),
+            }
+
+    def overview(self, thread_id):
+        with self.connect() as db:
+            self._thread(db, thread_id)
+            return self.watch_overview(db, thread_id)
+
+    # -- settings and commands ---------------------------------------------------------------------
+    def _config_values(self, thread, option_id):
+        config = self.thread_view(thread).get("config") or {}
+        for option in config.get("options") or []:
+            if isinstance(option, dict) and option.get("id") == option_id:
+                return [str(item.get("value")) for item in option.get("options") or []
+                        if isinstance(item, dict) and item.get("value") is not None]
+        return None
+
+    def update_settings(self, thread_id, body):
+        """Validate and store per-thread runtime settings; they apply at the start of the next turn."""
+        with self.connect() as db:
+            thread = self._thread(db, thread_id)
+        changes = {}
+        if "model" in body:
+            model = body["model"]
+            if model in (None, "", "default"):
+                model = ""
+            elif not isinstance(model, str) or not MODEL_ID.match(model):
+                raise ValueError("Invalid model.")
+            else:
+                offered = self._config_values(thread, "model")
+                if offered is None:
+                    offered = [item["id"] for item in self.models(thread.get("backend") or None)]
+                if model not in offered:
+                    raise ValueError("That model is not available.")
+            changes["model"] = model
+        if "mode" in body:
+            mode = body["mode"] or ""
+            if mode not in ("", *MODES):
+                raise ValueError("mode must be one of agent, plan or autopilot.")
+            offered = self._config_values(thread, "mode")
+            if mode and offered is not None and not any(value == mode or value.endswith("#" + mode)
+                                                        for value in offered):
+                raise ValueError("That mode is not offered by this agent.")
+            changes["mode"] = mode
+        if "effort" in body:
+            effort = body["effort"] or ""
+            offered = self._config_values(thread, "reasoning_effort") or list(EFFORTS)
+            if effort and (not isinstance(effort, str) or effort not in offered):
+                raise ValueError("effort must be one of " + ", ".join(offered) + ".")
+            changes["effort"] = effort
+        if "permission" in body:
+            if body["permission"] not in PERMISSIONS:
+                raise ValueError("permission must be 'allow-all' or 'ask'.")
+            changes["permission"] = body["permission"]
+        if changes:
+            with self.connect() as db:
+                db.execute(f"UPDATE threads SET {','.join(f'{key}=?' for key in changes)} WHERE id=?",
+                           (*changes.values(), thread_id))
+        with self.connect() as db:
+            return self.thread_view(self._thread(db, thread_id))
+
+    def commands(self, thread_id):
+        """Slash commands for a thread: runtime snapshot (or the backend's last global one) + hub commands."""
+        with self.connect() as db:
+            thread = self.thread_view(self._thread(db, thread_id))
+        backend = normalize_backend(thread.get("backend"), self.backend)
+        listing = thread["commands"] or self.get_cache(f"commands:{backend}", []) or []
+        result, seen = [], set()
+        for item in listing:
+            if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+                continue
+            name = item["name"].strip().lstrip("/")
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            hint = str(item.get("hint") or "")
+            source = "skill" if hint == SKILL_HINT else "runtime"
+            entry = {"name": name, "description": str(item.get("description") or "")[:600], "hint": hint,
+                     "source": source}
+            entry.update(COMMAND_SUPPORT.get(name, {"support": "prompt"}) if source == "runtime"
+                         else {"support": "prompt"})
+            result.append(entry)
+        for name, spec in HUB_COMMANDS.items():
+            if name not in seen:
+                result.append({"name": name, "source": "hub", **spec})
+        return {"commands": result, "backend": backend}
 
     def set_closed(self, thread_id, closed):
         if type(closed) is not bool:
@@ -680,7 +1150,11 @@ class AgentStore:
                 self._cancel(db, f"thread IN ({marks})", tuple(ids), "Thread archived. Stopping pending work.")
         return {"archived": archived}
 
-    def submit(self, thread_id, body):
+    def interrupt(self, thread_id, body):
+        """Stop the running turn and queue this message to run next (it survives the interruption)."""
+        return self.submit(thread_id, body, interrupt=True)
+
+    def submit(self, thread_id, body, interrupt=False):
         nonce = self.string(body, "nonce", 100)
         attachment = body.get("attachment") if isinstance(body, dict) else None
         if attachment is not None:
@@ -709,14 +1183,17 @@ class AgentStore:
                 raise AgentConflict("Enable AI and reopen this thread before sending.")
             if db.execute("SELECT count(*) FROM messages WHERE thread=?", (thread_id,)).fetchone()[0] >= 1000:
                 raise ValueError("This thread is full. Start a new thread.")
+            if interrupt:
+                self._cancel(db, "thread=?", (thread_id,),
+                             "Interrupted by a new message. Changes already made are not undone.")
             cursor = db.execute(
                 "INSERT INTO messages(thread,role,text,created,nonce) VALUES(?,?,?,?,?)",
                 (thread_id, "user", content, time.time(), nonce),
             )
             message_id = cursor.lastrowid
             job = db.execute(
-                "INSERT INTO jobs(thread,message,status,created) VALUES(?,?,'queued',?)",
-                (thread_id, message_id, time.time()),
+                "INSERT INTO jobs(thread,message,status,created,resume) VALUES(?,?,'queued',?,?)",
+                (thread_id, message_id, time.time(), int(bool(interrupt))),
             ).lastrowid
             db.execute("UPDATE messages SET job=? WHERE id=?", (job, message_id))
             return dict(db.execute("SELECT * FROM messages WHERE id=?", (message_id,)).fetchone())
@@ -820,7 +1297,8 @@ class AgentStore:
     def claim(self):
         with self.transaction() as db:
             job = db.execute("""
-                SELECT j.*, t.session_id, t.title, t.channel, t.model, t.project, t.role, t.backend, m.text
+                SELECT j.*, t.session_id, t.title, t.channel, t.model, t.project, t.role, t.backend,
+                    t.mode, t.effort, t.permission, m.text
                 FROM jobs j JOIN threads t ON t.id=j.thread
                 JOIN channels c ON c.id=t.channel JOIN messages m ON m.id=j.message
                 WHERE j.status='queued' AND c.enabled=1 AND t.closed=0 AND t.archived=0
@@ -856,6 +1334,23 @@ class AgentStore:
             job["session_id"] = session_id
             label = self.label_for(job)
             self._event(db, job, "status", f"Bound to {label} session " + session_id)
+
+    def settings(self, thread_id):
+        """Current per-thread runtime settings (read fresh at turn start and for each permission request)."""
+        with self.connect() as db:
+            row = db.execute("SELECT model,mode,effort,permission FROM threads WHERE id=?", (thread_id,)).fetchone()
+        if not row:
+            raise ValueError("Thread not found.")
+        return {**dict(row), "permission": row["permission"] or "allow-all"}
+
+    def prior_turns(self, job):
+        """Whether earlier turns of this thread ran at all, and whether one completed (its session is bound)."""
+        with self.connect() as db:
+            ran = db.execute("SELECT 1 FROM jobs WHERE thread=? AND id<? AND status IN "
+                             "('done','failed','interrupted','cancelled') LIMIT 1", (job["thread"], job["id"])).fetchone()
+            done = db.execute("SELECT 1 FROM jobs WHERE thread=? AND id<>? AND status='done' LIMIT 1",
+                              (job["thread"], job["id"])).fetchone()
+        return {"ran": bool(ran), "done": bool(done)}
 
     def cancelled(self, job_id):
         with self.connect() as db:
@@ -926,8 +1421,10 @@ class AgentStore:
                     (job["thread"], response, time.time(), job["id"]),
                 )
             self._event(db, job, "status", error or "Completed.")
+            db.execute("UPDATE jobs SET draft='' WHERE id=?", (job["id"],))
             if status != "done":
-                self._cancel(db, "thread=?", (job["thread"],),
+                # An interrupt-and-send message (resume=1) is the operator's intended next turn.
+                self._cancel(db, "thread=? AND resume=0", (job["thread"],),
                              "Not run after an interrupted or failed turn. Review activity and send a new request.")
 
     @staticmethod
@@ -1118,8 +1615,9 @@ class AgentStore:
             text += f"\nYour note when arming it: {note}"
         if evidence:
             text += f"\nEvidence (latest output):\n```\n{evidence}\n```"
-        text += ("\nInspect the current state and continue. To keep waiting, end your reply with a new hub-watch block; "
-                 "otherwise report your result.")
+        text += ("\nInspect the current state and continue. To keep waiting, register a new wait (schedule_wakeup or "
+                 f"wait_for_* via `python3 {Path(__file__).resolve().parent / 'hub_mcp.py'} call <tool> '<json>'`, hubctl, "
+                 "or a hub-watch block at the end of your reply); otherwise report your result.")
         self._watch_event(db, row["thread"], f"Woke: watch #{number} fired - {reason}. Resuming the agent.")
         message = db.execute("INSERT INTO messages(thread,role,text,created,nonce) VALUES(?,'user',?,?,?)",
                              (row["thread"], text, now, str(uuid.uuid4()))).lastrowid
@@ -1137,6 +1635,7 @@ class AgentStore:
                            (time.time(), reason, job["id"]))
                 self._event(db, job, "status", reason)
                 self._cancel(db, "thread=?", (job["thread"],), reason)
+            db.execute("UPDATE approvals SET state='cancelled',answered=? WHERE state='pending'", (time.time(),))
 
     def heartbeat(self):
         with self.connect() as db:

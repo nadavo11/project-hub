@@ -8,6 +8,7 @@ import json
 import mimetypes
 import os
 from pathlib import Path
+import select
 import signal
 import socket
 import sqlite3
@@ -23,7 +24,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from urllib.request import ProxyHandler, build_opener
 
 from agent_chat import AgentConflict, AgentStore
-from projects import add_project, check_project, load_custom, project_context, registry
+from projects import add_project, check_project, load_custom, project_context, project_directory, registry
 from issues import IssueConflict, IssueStore, issue_request, parse_ai_report
 from log import PROTOCOL, LogConflict, LogStore
 
@@ -42,6 +43,24 @@ VIDEO_AGENTS = (
 )
 HTTP = build_opener(ProxyHandler({}))
 BIND_HOST = os.environ.get("PROJECT_HUB_HOST", "0.0.0.0")
+
+
+# Files an agent thread may show inline (GET /api/agents/threads/<id>/file): suffix -> exact Content-Type.
+FILE_TYPES = {
+    ".csv": "text/csv; charset=utf-8", ".tsv": "text/tab-separated-values; charset=utf-8",
+    ".json": "application/json; charset=utf-8", ".txt": "text/plain; charset=utf-8",
+    ".md": "text/markdown; charset=utf-8", ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8",
+    ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+    ".webp": "image/webp", ".avif": "image/avif",
+}
+FILE_LIMIT = 25 * 1024 * 1024
+# Agent-made HTML/SVG may run scripts, but only in an opaque sandboxed origin without hub cookies or same-origin access.
+ACTIVE_CSP = "sandbox allow-scripts; default-src 'self' data: blob: 'unsafe-inline'"
+INERT_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"
+STREAM_POLL = 0.25
+STREAM_PING = 15.0
+STREAM_LIFETIME = 600.0
+STREAM_OVERVIEW = 2.0
 
 
 def local_names():
@@ -1044,6 +1063,16 @@ class HubServer(ThreadingHTTPServer):
         self.log_sync_lock = threading.Lock()
         self.agent_login_lock = threading.Lock()
         self.agent_login_failures = {}
+        self.stopping = threading.Event()
+
+    def shutdown(self):
+        # Long-lived SSE handlers poll this flag, so shutdown never waits for a client to disconnect.
+        self.stopping.set()
+        super().shutdown()
+
+    def server_close(self):
+        self.stopping.set()
+        super().server_close()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1145,6 +1174,10 @@ class Handler(BaseHTTPRequestHandler):
                 "/log.css": (ROOT / "static/log.css", "text/css; charset=utf-8"),
                 "/styles.css": (ROOT / "static/styles.css", "text/css; charset=utf-8"),
                 "/agent-chat.css": (ROOT / "static/agent-chat.css", "text/css; charset=utf-8"),
+                "/rich.js": (ROOT / "static/rich.js", "text/javascript; charset=utf-8"),
+                "/diagram.js": (ROOT / "static/diagram.js", "text/javascript; charset=utf-8"),
+                "/rich.css": (ROOT / "static/rich.css", "text/css; charset=utf-8"),
+                "/rich-schema.json": (ROOT / "static/rich-schema.json", "application/json; charset=utf-8"),
                 "/prior-art/": (
                     self.server.launcher.prior_art_root / "index.html",
                     "text/html; charset=utf-8",
@@ -1154,10 +1187,12 @@ class Handler(BaseHTTPRequestHandler):
                     "text/html; charset=utf-8",
                 ),
             }
-            if path.startswith("/vendor/katex/"):
-                vendor = (ROOT / "static/vendor/katex").resolve()
-                vendor_file = (vendor / path.removeprefix("/vendor/katex/")).resolve()
-                if vendor_file.is_relative_to(vendor) and vendor_file.is_file() and vendor_file.suffix in {".js", ".css", ".woff2"}:
+            library, _, rest = path.removeprefix("/vendor/").partition("/")
+            if path.startswith("/vendor/") and library and rest and not library.startswith("."):
+                vendor = (ROOT / "static/vendor" / library).resolve()
+                vendor_file = (vendor / rest).resolve()
+                if (vendor.parent == (ROOT / "static/vendor").resolve() and vendor_file.is_relative_to(vendor)
+                        and vendor_file.is_file() and vendor_file.suffix in {".js", ".css", ".woff2"}):
                     kind = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2"}[vendor_file.suffix]
                     files[path] = (vendor_file, kind)
             if path.startswith("/color-pursuit/"):
@@ -1447,13 +1482,38 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(201, store.create_thread(item_id, self._json_body(), channel.get("project", "")))
                     return True
             if parts[2] == "threads":
+                query = parse_qs(urlsplit(self.path).query)
                 if len(parts) == 4 and method == "GET":
-                    before = parse_qs(urlsplit(self.path).query).get("before", [None])[0]
-                    self._send(200, store.thread(item_id, int(before) if before else None))
+                    before = query.get("before", [None])[0]
+                    since = query.get("since", [None])[0]
+                    self._send(200, store.thread(item_id, int(before) if before else None,
+                                                 self._cursor_value(since) if since is not None else None))
+                    return True
+                if parts[4:] == ["stream"] and method == "GET":
+                    self._agent_stream(store, item_id, query)
+                    return True
+                if parts[4:] == ["file"] and method == "GET":
+                    self._agent_file(store, item_id, query.get("path", [""])[0])
+                    return True
+                if parts[4:] == ["commands"] and method == "GET":
+                    self._send(200, store.commands(item_id))
+                    return True
+                if len(parts) == 6 and parts[4] == "approvals" and parts[5].isdigit() and method == "POST":
+                    body = self._json_body()
+                    if not isinstance(body, dict):
+                        raise ValueError("Send a JSON object.")
+                    self._send(200, store.answer_approval(item_id, int(parts[5]), body))
+                    return True
+                if parts[4:] == ["interrupt"] and method == "POST":
+                    self._send(201, store.interrupt(item_id, self._json_body()))
                     return True
                 if len(parts) == 4 and method == "PATCH":
-                    body = self._json_body() or {}
-                    if "archived" in body:
+                    body = self._json_body()
+                    if not isinstance(body, dict):
+                        raise ValueError("Send a JSON object.")
+                    if any(key in body for key in ("model", "mode", "effort", "permission")):
+                        self._send(200, store.update_settings(item_id, body))
+                    elif "archived" in body:
                         self._send(200, store.set_archived(item_id, body["archived"]))
                     else:
                         self._send(200, store.set_closed(item_id, body.get("closed")))
@@ -1475,6 +1535,147 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, sqlite3.Error):
             self._send(503, {"error": "Agent storage unavailable. Your request was not confirmed."})
         return True
+
+    @staticmethod
+    def _cursor_value(value):
+        try:
+            cursor = float(value or 0)
+        except (TypeError, ValueError):
+            raise ValueError("since must be a cursor value from a previous response.")
+        if cursor != cursor or cursor < 0:
+            raise ValueError("since must be a cursor value from a previous response.")
+        return cursor
+
+    def _client_gone(self):
+        try:
+            readable, _, _ = select.select([self.connection], [], [], 0)
+            return bool(readable) and self.connection.recv(1, socket.MSG_PEEK) == b""
+        except (OSError, ValueError):
+            return True
+
+    def _agent_stream(self, store, thread_id, query):
+        """Server-sent events for one thread: a full first frame, then frames only when something changed.
+
+        The handler polls SQLite (the worker is a separate process) and exits on client disconnect, server
+        shutdown, or after STREAM_LIFETIME; EventSource reconnects with Last-Event-ID = the last cursor.
+        """
+        since = query.get("since", [None])[0] or self.headers.get("Last-Event-ID")
+        since = self._cursor_value(since) if since else None
+        first = store.thread(thread_id, since=since) if since is not None else store.thread(thread_id)
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+        def frame(payload):
+            data = json.dumps(payload, separators=(",", ":"))
+            self.wfile.write(f"id: {payload['cursor']!r}\nevent: update\ndata: {data}\n\n".encode())
+            self.wfile.flush()
+
+        def digest(value):
+            return json.dumps(value, sort_keys=True, default=str)
+
+        cursor = first["cursor"]
+        last_message = max([row["id"] for row in first["messages"]] or [0])
+        seen = {"jobs": digest([{k: job[k] for k in ("id", "status", "finished", "error")} for job in first["jobs"]]),
+                "live": digest(first["live"]), "approvals": digest(first["approvals"]),
+                "thread": digest(first["thread"]), "overview": digest({"watches": first.get("watches"),
+                                                                        "runs": first.get("runs")})}
+        started = last_write = last_overview = time.monotonic()
+        try:
+            frame({key: first[key] for key in ("cursor", "events", "live", "approvals", "jobs", "messages", "thread",
+                                               "watches", "runs") if key in first} | {"reset": True})
+            while not self.server.stopping.wait(STREAM_POLL):
+                now = time.monotonic()
+                if now - started > STREAM_LIFETIME or self._client_gone():
+                    return
+                state = store.stream_state(thread_id, cursor, last_message)
+                payload = {}
+                if state["events"] or state["messages"]:
+                    payload["events"] = state["events"]
+                if state["messages"]:
+                    payload["messages"] = state["messages"]
+                    last_message = state["messages"][-1]["id"]
+                jobs = digest([{k: job[k] for k in ("id", "status", "finished", "error")} for job in state["jobs"]])
+                for key, value in (("jobs", jobs), ("thread", digest(state["thread"]))):
+                    if value != seen[key]:
+                        seen[key] = value
+                        payload[key] = state[key]
+                for key in ("live", "approvals"):
+                    value = digest(state[key])
+                    if value != seen[key]:
+                        seen[key] = value
+                        payload[key] = state[key]
+                if now - last_overview >= STREAM_OVERVIEW:
+                    last_overview = now
+                    overview = store.overview(thread_id)
+                    value = digest(overview)
+                    if value != seen["overview"]:
+                        seen["overview"] = value
+                        payload.update(overview)
+                if payload:
+                    cursor = state["cursor"]
+                    payload.setdefault("events", [])
+                    frame({"cursor": cursor, "live": state["live"], "approvals": state["approvals"], **payload})
+                    last_write = now
+                elif now - last_write >= STREAM_PING:
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+                    last_write = now
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            return
+        except (OSError, sqlite3.Error, ValueError):
+            # Headers are already sent: end the stream; the client reconnects with its last cursor.
+            return
+
+    def _file_roots(self, store, thread_id):
+        with store.connect() as db:
+            thread = store._thread(db, thread_id)
+        project = thread["project"] if "project" in thread.keys() else ""
+        cwd = project_directory(project or "") or os.environ.get("HUB_AGENT_CWD") or str(Path.home())
+        roots = [Path(cwd), self.server.log.assets if hasattr(self.server.log, "assets") else None]
+        roots += [Path(item) for item in os.environ.get("HUB_RICH_ROOTS", "").split(os.pathsep) if item.strip()]
+        return [Path(os.path.realpath(root)) for root in roots if root]
+
+    def _agent_file(self, store, thread_id, requested):
+        """Serve a file an agent referenced, inside the thread's working directory (or a configured root) only."""
+        csp = {"Content-Security-Policy": INERT_CSP}
+        if not requested or "\x00" in requested or len(requested) > 4096:
+            self._send(400, {"error": "Give the file path."}, headers=csp)
+            return
+        roots = self._file_roots(store, thread_id)
+        candidate = Path(requested).expanduser()
+        candidate = candidate if candidate.is_absolute() else roots[0] / candidate
+        real = Path(os.path.realpath(candidate))
+        root = next((root for root in roots if real.is_relative_to(root)), None)
+        hidden = root is not None and any(part.startswith(".") for part in real.relative_to(root).parts)
+        private = real.is_relative_to(Path(os.path.realpath(store.directory)))
+        if root is None or hidden or private:
+            self._send(403, {"error": "That file is outside this thread's project folder."}, headers=csp)
+            return
+        content_type = FILE_TYPES.get(real.suffix.lower())
+        if content_type is None:
+            self._send(403, {"error": f"{real.suffix or 'This'} files cannot be shown inline."}, headers=csp)
+            return
+        try:
+            size = real.stat().st_size if real.is_file() else -1
+            if size < 0:
+                self._send(404, {"error": "File not found."}, headers=csp)
+                return
+            if size > FILE_LIMIT:
+                self._send(413, {"error": "The file is larger than 25 MB."}, headers=csp)
+                return
+            body = real.read_bytes()
+        except OSError:
+            self._send(404, {"error": "File not found."}, headers=csp)
+            return
+        active = content_type.startswith(("text/html", "image/svg+xml"))
+        self._send(200, body, content_type, {"Content-Security-Policy": ACTIVE_CSP if active else INERT_CSP,
+                                             "Cross-Origin-Resource-Policy": "same-origin"})
 
     def _issues_route(self, method):
         parts = urlsplit(self.path).path.strip("/").split("/")

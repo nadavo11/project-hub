@@ -626,11 +626,9 @@ def notify_user(hub, args):
     with store.connect() as db:
         job = hub.running_job(db)
     payload = {"title": args["title"], "message": args.get("message", ""), "level": args.get("level", "info")}
-    store.event(job, "notify", json.dumps(payload, ensure_ascii=False))
-    with store.connect() as db:
-        if any(row["name"] == "data" for row in db.execute("PRAGMA table_info(events)")):
-            db.execute("UPDATE events SET data=? WHERE id=(SELECT max(id) FROM events WHERE job=? AND kind='notify')",
-                       (json.dumps(payload, ensure_ascii=False), job["id"]))
+    # One atomic write (text, data and the stream cursor together) so live SSE clients never see a half-written row.
+    store.record(job, "notify", "notify:" + os.urandom(6).hex(), text=json.dumps(payload, ensure_ascii=False),
+                 status=payload["level"], data=payload)
     return f"Notification queued for the operator: [{payload['level']}] {payload['title']}", {"notified": payload, "job": job["id"]}
 
 

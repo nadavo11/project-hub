@@ -511,7 +511,7 @@ print(json.dumps({'type': 'assistant.message', 'data': {
 print(json.dumps({'type': 'result', 'sessionId': session, 'exitCode': 0}), flush=True)
 """)
         self.executable.chmod(0o700)
-        self.coordinator = Coordinator(self.store, str(self.executable), self.temp.name)
+        self.coordinator = Coordinator(self.store, str(self.executable), self.temp.name, transport="cli")
 
     def test_real_process_protocol_records_reply_reports_and_session_match(self):
         self.submit(self.first)
@@ -686,7 +686,7 @@ print(json.dumps({'type': 'result', 'sessionId': session, 'exitCode': 0}), flush
             self.assertEqual(agy_thread["backend"], "agy")
             store.submit(copilot_thread["id"], {"text": "Run copilot", "nonce": "c1"})
             store.submit(agy_thread["id"], {"text": "Run agy", "nonce": "a1"})
-            coordinator = Coordinator(store, str(fake_copilot), self.root)
+            coordinator = Coordinator(store, str(fake_copilot), self.root, transport="cli")
             for _ in range(2):
                 job = store.claim()
                 coordinator.run_job(job)
@@ -853,6 +853,482 @@ emit({'type': 'turn.completed', 'usage': {}})
         report = {item["id"]: item for item in doctor(timeout=5)["backends"]}
         self.assertEqual(set(report), {"copilot", "agy", "claude", "codex"})
         self.assertTrue(report["claude"]["installed"] and report["codex"]["installed"])
+
+FAKE_ACP = r'''
+import json, os, sys, threading, time, uuid
+STATE = os.environ["FAKE_ACP_STATE"]
+LOG = os.environ["FAKE_ACP_LOG"]
+write_lock = threading.Lock()
+pending = {}
+cancel = threading.Event()
+ids = iter(range(1000, 100000))
+config = {"model": "model-a", "mode": "https://agentclientprotocol.com/protocol/session-modes#agent",
+          "reasoning_effort": "medium", "allow_all": "on"}
+
+def log(entry):
+    with open(LOG, "a") as stream:
+        stream.write(json.dumps({"pid": os.getpid(), **entry}) + "\n")
+
+def send(message):
+    with write_lock:
+        sys.stdout.write(json.dumps(message) + "\n")
+        sys.stdout.flush()
+
+def update(sid, body):
+    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": body}})
+
+def vendor(sid, kind, data, agent=None):
+    params = {"sessionId": sid, "type": kind, "data": data}
+    if agent:
+        params["agentId"] = agent
+    send({"jsonrpc": "2.0", "method": "github.com/copilot/sessionEvent", "params": params})
+
+def ask(method, params):
+    ident = next(ids)
+    event = threading.Event()
+    pending[ident] = [event, None]
+    send({"jsonrpc": "2.0", "id": ident, "method": method, "params": params})
+    event.wait(60)
+    return pending.pop(ident)[1]
+
+def options():
+    def select(ident, values):
+        return {"type": "select", "id": ident, "name": ident, "currentValue": config[ident],
+                "options": [{"value": value, "name": value} for value in values]}
+    modes = ["https://agentclientprotocol.com/protocol/session-modes#" + m for m in ("agent", "plan", "autopilot")]
+    return [select("mode", modes), select("model", ["model-a", "model-b"]),
+            select("reasoning_effort", ["low", "medium", "high"]), select("allow_all", ["off", "on"])]
+
+def sessions():
+    try:
+        return json.load(open(STATE))
+    except (OSError, ValueError):
+        return {}
+
+def chunk(sid, text, agent=None):
+    body = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}
+    if agent:
+        body["_meta"] = {"github.com/copilot": {"agentId": agent}}
+    update(sid, body)
+
+def commands(sid):
+    update(sid, {"sessionUpdate": "available_commands_update", "availableCommands": [
+        {"name": "context", "description": "Show context", "input": None},
+        {"name": "compact", "description": "Compact", "input": {"hint": "focus instructions"}},
+        {"name": "share", "description": "Share the session", "input": {"hint": "[link|off]"}},
+        {"name": "model", "description": "Select model", "input": {"hint": "model"}},
+        {"name": "brand-new", "description": "Unknown future command", "input": None},
+        {"name": "research-log", "description": "A skill", "input": {"hint": "instructions for the skill"}}]})
+
+def shell_tool(sid, call, command, agent=None):
+    meta = {"_meta": {"github.com/copilot": {"agentId": agent}}} if agent else {}
+    update(sid, {"sessionUpdate": "tool_call", "toolCallId": call, "title": command, "kind": "execute",
+                 "status": "pending", "rawInput": {"command": command}, **meta})
+    answer = ask("session/request_permission", {"sessionId": sid, "toolCall": {
+        "toolCallId": call, "title": command, "kind": "execute", "status": "pending", "rawInput": {"command": command}},
+        "options": [{"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
+                    {"optionId": "allow_always", "name": "Always allow", "kind": "allow_always"},
+                    {"optionId": "reject_once", "name": "Reject", "kind": "reject_once"}]})
+    outcome = (answer or {}).get("outcome") or {}
+    log({"permission": call, "outcome": outcome})
+    if outcome.get("optionId", "").startswith("allow"):
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "in_progress", **meta})
+        time.sleep(0.2)
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "completed",
+                     "content": [{"type": "content", "content": {"type": "text", "text": "file-a\nfile-b"}}],
+                     "rawOutput": {"content": "file-a\nfile-b"}, **meta})
+    else:
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "failed",
+                     "rawOutput": {"code": "denied", "message": "The user rejected this tool call."}, **meta})
+
+def prompt(ident, params):
+    sid = params["sessionId"]
+    text = "".join(block.get("text", "") for block in params.get("prompt", []))
+    log({"method": "prompt", "text": text[-200:], "verbatim": text.startswith("/")})
+    stop = "end_turn"
+    if text.startswith("/context"):
+        chunk(sid, "Context: 1000/200000 tokens")
+    elif "CRASH" in text:
+        chunk(sid, "about to fail")
+        os._exit(3)
+    elif "SLOW" in text:
+        chunk(sid, "partial ")
+        chunk(sid, "draft")
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "slow-1", "title": "sleep 60", "kind": "execute",
+                     "status": "in_progress", "rawInput": {"command": "sleep 60"}})
+        chunk(sid, "still working")
+        if cancel.wait(30):
+            stop = "cancelled"
+    elif "QUESTION" in text:
+        answer = ask("elicitation/create", {"sessionId": sid, "mode": "form", "message": "Pick a colour",
+                                            "requestedSchema": {"type": "object", "required": ["colour"],
+                                                                "properties": {"colour": {"type": "string",
+                                                                                          "enum": ["red", "blue"]}}}})
+        chunk(sid, "You chose " + json.dumps(answer))
+    elif "SUBAGENT" in text:
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "task-1", "title": "Explore", "kind": "other",
+                     "status": "in_progress", "rawInput": {"agent_type": "explore"}})
+        vendor(sid, "subagent.started", {"toolCallId": "task-1", "agentName": "explore", "agentDisplayName": "scout",
+                                         "agentDescription": "Look around"}, agent="sub-1")
+        update(sid, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "thinking..."},
+                     "_meta": {"github.com/copilot": {"agentId": "sub-1"}}})
+        shell_tool(sid, "sub-tool-1", "grep -r x", agent="sub-1")
+        chunk(sid, "sub report", agent="sub-1")
+        vendor(sid, "subagent.completed", {"toolCallId": "task-1", "totalToolCalls": 1, "durationMs": 1234},
+               agent="sub-1")
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "task-1", "status": "completed",
+                     "content": [{"type": "content", "content": {"type": "text", "text": "sub report"}}]})
+        chunk(sid, "Main summary")
+    elif "DIFF" in text:
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "edit-1", "title": "Edit a.txt", "kind": "edit",
+                     "status": "pending", "locations": [{"path": "/w/a.txt"}], "rawInput": {"path": "/w/a.txt"}})
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "edit-1", "status": "completed",
+                     "content": [{"type": "diff", "path": "/w/a.txt", "oldText": "", "newText": "hi"}]})
+        chunk(sid, "Edited")
+    else:
+        chunk(sid, "Working on it.")
+        shell_tool(sid, "call-1", "ls -la")
+        update(sid, {"sessionUpdate": "usage_update", "used": 31953, "size": 200000})
+        chunk(sid, "Info: /w/file-a")
+        chunk(sid, "Final answer: ")
+        chunk(sid, "done")
+    send({"jsonrpc": "2.0", "id": ident, "result": {"stopReason": stop, "usage": {"inputTokens": 900, "outputTokens": 12}}})
+
+def new_session(ident):
+    sid = "fake-" + uuid.uuid4().hex[:12]
+    store = sessions(); store[sid] = True; json.dump(store, open(STATE, "w"))
+    commands(sid)
+    chunk(sid, "Warning: 1 MCP server was blocked by policy: 'projecthub'\n")
+    if os.environ.get("FAKE_EXTENSION"):
+        answer = ask("session/request_permission", {"sessionId": sid, "toolCall": {
+            "toolCallId": "extension-launch-1", "title": "Launch extension", "kind": "other", "status": "pending"},
+            "options": [{"optionId": "allow_once", "kind": "allow_once"}, {"optionId": "reject_once", "kind": "reject_once"}]})
+        log({"extension": answer})
+    send({"jsonrpc": "2.0", "id": ident, "result": {"sessionId": sid, "configOptions": options(),
+          "models": {"currentModelId": config["model"], "availableModels": []}}})
+
+def handle(message):
+    method, ident, params = message.get("method"), message.get("id"), message.get("params") or {}
+    if method is None:
+        entry = pending.get(ident)
+        if entry:
+            entry[1] = message.get("result")
+            entry[0].set()
+        return
+    log({"method": method, "params": {k: v for k, v in params.items() if k != "prompt"}})
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": ident, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}})
+    elif method == "session/new":
+        threading.Thread(target=new_session, args=(ident,), daemon=True).start()
+    elif method == "session/load":
+        sid = params.get("sessionId")
+        if sid not in sessions():
+            send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32002, "message": "Session not found"}})
+            return
+        update(sid, {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "old question"}})
+        chunk(sid, "REPLAYED old answer")
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "old-1", "title": "old tool", "status": "completed"})
+        commands(sid)
+        send({"jsonrpc": "2.0", "id": ident, "result": {"configOptions": options()}})
+    elif method == "session/set_config_option":
+        config[params["configId"]] = params["value"]
+        send({"jsonrpc": "2.0", "id": ident, "result": {"configOptions": options()}})
+    elif method == "session/prompt":
+        cancel.clear()
+        threading.Thread(target=prompt, args=(ident, params), daemon=True).start()
+    elif method == "session/cancel":
+        cancel.set()
+    elif ident is not None:
+        send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32601, "message": "nope"}})
+
+for line in sys.stdin:
+    try:
+        handle(json.loads(line))
+    except ValueError:
+        pass
+'''
+
+
+class AcpTransportTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        self.fake = root / "fake-copilot"
+        self.fake.write_text(f"#!{sys.executable}\n" + FAKE_ACP)
+        self.fake.chmod(0o700)
+        self.log = root / "acp.log"
+        env = patch.dict(os.environ, {"FAKE_ACP_STATE": str(root / "sessions.json"), "FAKE_ACP_LOG": str(self.log),
+                                      "HUB_COPILOT": str(self.fake), "HUB_ACP_CANCEL_GRACE": "5"})
+        env.start()
+        self.addCleanup(env.stop)
+        self.store = AgentStore(root / "agents")
+        self.store.set_enabled(1, True)
+        self.thread = self.store.create_thread(1, {"title": "ACP thread"})
+        self.coordinator = self.make_coordinator()
+
+    def make_coordinator(self):
+        coordinator = Coordinator(self.store, str(self.fake), self.temp.name, transport="acp")
+        self.addCleanup(coordinator.pool.close_all)
+        return coordinator
+
+    def entries(self, key=None):
+        rows = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+        return [row for row in rows if key is None or row.get("method") == key]
+
+    def turn(self, text, nonce, coordinator=None, background=False):
+        self.store.submit(self.thread["id"], {"text": text, "nonce": nonce})
+        job = self.store.claim()
+        runner = threading.Thread(target=(coordinator or self.coordinator).run_job, args=(job,))
+        runner.start()
+        if background:
+            return job, runner
+        runner.join(30)
+        self.assertFalse(runner.is_alive())
+        return job
+
+    def view(self):
+        return self.store.thread(self.thread["id"])
+
+    def events(self, kind):
+        return [event for event in self.view()["events"] if event["kind"] == kind]
+
+    def wait_for(self, predicate, timeout=10):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            value = predicate()
+            if value:
+                return value
+            time.sleep(0.05)
+        self.fail("condition not reached")
+
+    def test_new_session_binds_and_records_structured_activity(self):
+        self.turn("hello", "n1")
+        view = self.view()
+        self.assertEqual(view["jobs"][-1]["status"], "done", view["jobs"][-1]["error"])
+        self.assertTrue(view["thread"]["session_id"].startswith("fake-"))
+        self.assertEqual(view["messages"][-1]["text"], "Final answer: done")
+        self.assertIn("Info: /w/file-a", [event["text"] for event in self.events("status")])
+        self.assertIn("Working on it.", [event["text"] for event in self.events("assistant")])
+        [tool] = self.events("tool")
+        self.assertEqual((tool["call_id"], tool["status"], tool["text"]), ("call-1", "completed", "ls -la"))
+        self.assertEqual(tool["data"]["kind"], "execute")
+        self.assertEqual(tool["data"]["input"], {"command": "ls -la"})
+        self.assertIn("file-a", tool["data"]["output"])
+        self.assertGreaterEqual(tool["data"]["duration"], 0.15)
+        self.assertEqual(tool["data"]["permission"], {"decision": "allow_once", "by": "policy"})
+        [permission] = self.events("permission")
+        self.assertEqual(permission["status"], "approved")
+        [usage] = self.events("usage")
+        self.assertEqual(usage["data"], {"used": 31953, "size": 200000,
+                                         "turn": {"inputTokens": 900, "outputTokens": 12}})
+        self.assertEqual(view["thread"]["context"]["used"], 31953)
+        self.assertIn("compact", [item["name"] for item in view["thread"]["commands"]])
+        self.assertEqual(view["thread"]["config"]["options"][1]["id"], "model")
+        self.assertIsNone(view["live"])
+        self.assertEqual(view["jobs"][-1]["draft"] if "draft" in view["jobs"][-1] else "", "")
+        status = [event["text"] for event in self.events("status")]
+        self.assertTrue(any("Hub MCP tools are blocked" in text for text in status))
+        self.assertFalse(any("blocked" in event["text"] for event in self.events("assistant")))
+        # MCP registration of the hub tool server with the thread's identity.
+        [new] = self.entries("session/new")
+        server = new["params"]["mcpServers"][0]
+        self.assertEqual(server["name"], "projecthub")
+        self.assertIn({"name": "HUB_THREAD_ID", "value": str(self.thread["id"])}, server["env"])
+        # Copilot's own allow-all is switched off so every tool reaches the hub's policy.
+        self.assertIn({"configId": "allow_all", "value": "off"},
+                      [{k: e["params"][k] for k in ("configId", "value")} for e in self.entries("session/set_config_option")])
+        # Long-lived host: the job token is the host's token so hubctl keeps working.
+        self.assertEqual(view["jobs"][-1]["token"], next(iter(self.coordinator.pool.hosts.values())).token)
+
+    def test_host_reuse_restart_load_without_duplicates_and_idle_eviction(self):
+        self.turn("hello", "n1")
+        self.turn("again", "n2")
+        prompts = self.entries("prompt")
+        self.assertEqual(len({row["pid"] for row in prompts}), 1)
+        self.assertEqual(len(self.entries("initialize")), 1)
+        warnings = [e for e in self.view()["events"] if "blocked" in e["text"]]
+        self.assertEqual(len(warnings), 1)
+        # Simulated worker restart: a new coordinator must load the bound session, not duplicate history.
+        self.coordinator.pool.close_all()
+        self.turn("third", "n3", coordinator=self.make_coordinator())
+        [load] = self.entries("session/load")
+        self.assertEqual(load["params"]["sessionId"], self.view()["thread"]["session_id"])
+        self.assertEqual(self.view()["jobs"][-1]["status"], "done")
+        texts = [event["text"] for event in self.view()["events"]]
+        self.assertFalse(any("REPLAYED" in text or text == "old tool" for text in texts))
+        self.assertEqual(len([e for e in self.view()["events"] if "blocked" in e["text"]]), 1)
+        # Idle eviction closes the process.
+        coordinator = self.coordinator
+        self.turn("fourth", "n4")
+        host = next(iter(coordinator.pool.hosts.values()))
+        self.assertEqual(coordinator.pool.evict_idle(now=time.time() + 10_000), 1)
+        self.assertFalse(host.alive)
+        self.assertEqual(coordinator.pool.hosts, {})
+
+    def test_crash_mid_turn_fails_and_next_turn_reloads(self):
+        self.turn("hello", "n1")
+        self.turn("please CRASH", "n2")
+        job = self.view()["jobs"][-1]
+        self.assertEqual(job["status"], "failed")
+        self.assertIn("agent host stopped", job["error"])
+        self.turn("recover", "n3")
+        self.assertEqual(self.view()["jobs"][-1]["status"], "done")
+        self.assertEqual(len(self.entries("session/load")), 1)
+        self.assertEqual(len({row["pid"] for row in self.entries("initialize")}), 2)
+
+    def test_streaming_draft_and_stop_cancels_the_session(self):
+        job, runner = self.turn("go SLOW", "n1", background=True)
+        live = self.wait_for(lambda: self.view()["live"])
+        self.assertEqual(live["job"], job["id"])
+        self.assertIn("still working", self.wait_for(lambda: (self.view()["live"] or {}).get("text", "")
+                                                     if "still" in (self.view()["live"] or {}).get("text", "") else None))
+        self.assertIn("partial draft", [event["text"] for event in self.events("assistant")])
+        self.store.stop(self.thread["id"])
+        runner.join(15)
+        self.assertFalse(runner.is_alive())
+        self.assertEqual(len(self.entries("session/cancel")), 1)
+        view = self.view()
+        self.assertEqual(view["jobs"][-1]["status"], "cancelled")
+        self.assertEqual(len(view["messages"]), 1)
+        [tool] = self.events("tool")
+        self.assertEqual((tool["status"], tool["data"]["error"]["code"]), ("failed", "cancelled"))
+        self.assertIsNone(view["live"])
+
+    def test_interrupt_and_send_survives_the_stopped_turn(self):
+        job, runner = self.turn("go SLOW", "n1", background=True)
+        self.wait_for(lambda: self.view()["live"])
+        message = self.store.interrupt(self.thread["id"], {"text": "new direction", "nonce": "n2"})
+        runner.join(15)
+        jobs = self.view()["jobs"]
+        self.assertEqual([job["status"] for job in jobs], ["cancelled", "queued"])
+        follow = self.store.claim()
+        self.assertEqual(follow["message"], message["id"])
+
+    def test_subagent_attribution(self):
+        self.turn("SUBAGENT please", "n1")
+        [sub] = self.events("subagent")
+        self.assertEqual((sub["call_id"], sub["agent"], sub["parent"], sub["status"]), ("sub-1", "sub-1", "task-1", "completed"))
+        self.assertEqual((sub["data"]["name"], sub["data"]["duration"], sub["data"]["tool_calls"]), ("scout", 1.234, 1))
+        tools = {event["call_id"]: event for event in self.events("tool")}
+        self.assertEqual((tools["sub-tool-1"]["agent"], tools["sub-tool-1"]["parent"]), ("sub-1", "task-1"))
+        self.assertEqual(tools["task-1"]["data"]["subagent"], "sub-1")
+        self.assertEqual(tools["task-1"]["agent"], "")
+        messages = [e for e in self.events("assistant") if e["agent"] == "sub-1"]
+        self.assertEqual((messages[0]["text"], messages[0]["status"]), ("sub report", "done"))
+        thoughts = self.events("thought")
+        self.assertEqual((thoughts[0]["agent"], thoughts[0]["text"]), ("sub-1", "thinking..."))
+        self.assertEqual(self.view()["messages"][-1]["text"], "Main summary")
+
+    def test_diff_tool_records_diffs_and_locations(self):
+        self.turn("DIFF it", "n1")
+        [tool] = self.events("tool")
+        self.assertEqual(tool["data"]["diffs"], [{"path": "/w/a.txt", "old": "", "new": "hi"}])
+        self.assertEqual(tool["data"]["locations"], [{"path": "/w/a.txt"}])
+
+    def wait_approval(self):
+        return self.wait_for(lambda: self.view()["approvals"])[0]
+
+    def test_permission_ask_approve_reject_and_expire(self):
+        self.turn("hello", "n0")
+        self.store.update_settings(self.thread["id"], {"permission": "ask"})
+        job, runner = self.turn("hello", "n1", background=True)
+        approval = self.wait_approval()
+        self.assertEqual(approval["type"], "permission")
+        self.assertEqual(approval["request"]["toolCall"]["rawInput"], {"command": "ls -la"})
+        self.assertEqual(self.events("permission")[-1]["status"], "pending")
+        with self.assertRaises(ValueError):
+            self.store.answer_approval(self.thread["id"], approval["id"], {"option_id": "bogus"})
+        self.store.answer_approval(self.thread["id"], approval["id"], {"option_id": "allow_once"})
+        with self.assertRaises(AgentConflict):
+            self.store.answer_approval(self.thread["id"], approval["id"], {"option_id": "allow_once"})
+        runner.join(20)
+        tool = [e for e in self.events("tool") if e["job"] == job["id"]][0]
+        self.assertEqual((tool["status"], tool["data"]["permission"]["by"]), ("completed", "user"))
+        self.assertEqual(self.events("permission")[-1]["status"], "approved")
+
+        job, runner = self.turn("hello", "n2", background=True)
+        approval = self.wait_approval()
+        self.store.answer_approval(self.thread["id"], approval["id"], {"option_id": "reject_once"})
+        runner.join(20)
+        tool = [e for e in self.events("tool") if e["job"] == job["id"]][0]
+        self.assertEqual((tool["status"], tool["data"]["error"]["code"]), ("failed", "denied"))
+        self.assertEqual(self.events("permission")[-1]["status"], "rejected")
+
+        with patch.dict(os.environ, {"HUB_APPROVAL_TIMEOUT": "0.5"}):
+            job = self.turn("hello", "n3")
+        self.assertEqual(self.store.approval(approval["id"] + 1)["state"], "expired")
+        permission = self.events("permission")[-1]
+        self.assertEqual((permission["status"], permission["data"]["by"], permission["data"]["decision"]),
+                         ("expired", "timeout", "reject_once"))
+        self.assertEqual(self.entries()[-1].get("method") or "", "")  # last log entry is the tool permission result
+
+    def test_question_elicitation_round_trip(self):
+        job, runner = self.turn("QUESTION time", "n1", background=True)
+        approval = self.wait_approval()
+        self.assertEqual(approval["type"], "question")
+        with self.assertRaises(ValueError):
+            self.store.answer_approval(self.thread["id"], approval["id"], {"answer": {"colour": "green"}})
+        self.store.answer_approval(self.thread["id"], approval["id"], {"answer": {"colour": "blue"}})
+        runner.join(20)
+        self.assertIn('"colour": "blue"', self.view()["messages"][-1]["text"])
+        [question] = self.events("question")
+        self.assertEqual((question["status"], question["data"]["answer"]), ("answered", {"colour": "blue"}))
+
+    def test_stop_cancels_pending_approval(self):
+        self.store.update_settings(self.thread["id"], {"permission": "ask"})
+        job, runner = self.turn("hello", "n1", background=True)
+        approval = self.wait_approval()
+        self.store.stop(self.thread["id"])
+        runner.join(20)
+        self.assertFalse(runner.is_alive())
+        self.assertEqual(self.store.approval(approval["id"])["state"], "cancelled")
+        self.assertEqual(self.view()["jobs"][-1]["status"], "cancelled")
+
+    def test_extension_launch_is_rejected_by_default(self):
+        with patch.dict(os.environ, {"FAKE_EXTENSION": "1"}):
+            self.turn("hello", "n1")
+        [entry] = [row for row in self.entries() if "extension" in row]
+        self.assertEqual(entry["extension"]["outcome"]["optionId"], "reject_once")
+
+    def test_slash_commands_verbatim_unsupported_and_settings_applied(self):
+        self.turn("hello", "n0")
+        self.turn("/context", "n1")
+        self.assertTrue(self.entries("prompt")[-1]["verbatim"])
+        self.assertEqual(self.view()["messages"][-1]["text"], "Context: 1000/200000 tokens")
+        self.turn("/share link", "n2")
+        job = self.view()["jobs"][-1]
+        self.assertEqual(job["status"], "failed")
+        self.assertIn("not available", job["error"])
+        self.store.update_settings(self.thread["id"], {"model": "model-b", "mode": "plan", "effort": "high"})
+        with self.assertRaises(ValueError):
+            self.store.update_settings(self.thread["id"], {"model": "model-z"})
+        with self.assertRaises(ValueError):
+            self.store.update_settings(self.thread["id"], {"effort": "max"})
+        self.turn("hello", "n3")
+        applied = {e["params"]["configId"]: e["params"]["value"] for e in self.entries("session/set_config_option")}
+        self.assertEqual(applied["model"], "model-b")
+        self.assertTrue(applied["mode"].endswith("#plan"))
+        self.assertEqual(applied["reasoning_effort"], "high")
+        commands = {item["name"]: item for item in self.store.commands(self.thread["id"])["commands"]}
+        self.assertEqual((commands["share"]["support"], commands["compact"]["support"]), ("unsupported", "prompt"))
+        self.assertEqual((commands["model"]["support"], commands["model"]["action"]), ("native", "model"))
+        self.assertEqual(commands["brand-new"]["support"], "prompt")
+        self.assertEqual((commands["research-log"]["source"], commands["stop"]["source"]), ("skill", "hub"))
+
+    def test_cli_transport_is_selectable(self):
+        with patch.dict(os.environ, {"HUB_COPILOT_TRANSPORT": "cli"}):
+            coordinator = Coordinator(self.store, str(self.fake), self.temp.name)
+        self.assertEqual(coordinator.transport, "cli")
+        self.store.submit(self.thread["id"], {"text": "x", "nonce": "n1"})
+        job = self.store.claim()
+        with patch.object(coordinator, "run_job_cli") as cli, patch.object(coordinator, "run_job_acp") as acp:
+            coordinator.run_job(job)
+        cli.assert_called_once()
+        acp.assert_not_called()
+        with self.assertRaises(ValueError):
+            Coordinator(self.store, str(self.fake), self.temp.name, transport="bogus")
+
 
 
 if __name__ == "__main__":

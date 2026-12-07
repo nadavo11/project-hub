@@ -58,6 +58,57 @@ codex exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandb
 - **Codex** allocates its own thread id. The hub binds it to the thread from the `thread.started` event and passes it to `resume` on later turns (session files under `~/.codex/sessions/` or `$CODEX_HOME`).
 - Tool calls and replies are normalised into the same activity timeline for every backend. A turn only succeeds if the CLI reports success and the session id matches.
 
+### Copilot over ACP (default)
+
+Copilot threads run on a long-lived `copilot --acp --no-auto-update --no-color` process per thread, speaking the [Agent Client Protocol](https://agentclientprotocol.com) (newline-delimited JSON-RPC over stdio, `acp_client.py`). One process serves many turns, which gives the hub:
+
+- **Live streaming.** Reply text is stored as a draft while it streams. Tool calls are upserted per call id with input, output, diffs and duration. Thoughts, plans, subagents (attributed by agent id), context usage and per-turn tokens are recorded as structured events.
+- **Session continuity.** A new thread is bound to the session id that Copilot creates. After a worker restart or crash, the next turn calls `session/load`; the history Copilot replays is not recorded again.
+- **Stop.** The existing Stop button (and interrupt-and-send) sends `session/cancel`, which also kills the running shell command. If Copilot does not finish within `HUB_ACP_CANCEL_GRACE` seconds, the process group is killed and the next turn reloads the session.
+- **Per-thread settings.** Model, mode (agent, plan or autopilot), reasoning effort and permission policy are applied through `session/set_config_option` at the start of each turn. Copilot's own allow-all is switched off, so every permission request reaches the hub's policy.
+- **Slash commands.** Commands are classified in `COMMAND_SUPPORT` (`agent_chat.py`) as native, prompt or unsupported:
+  - Prompt commands and skills are sent to Copilot verbatim.
+  - Unsupported commands fail the turn with the stated reason.
+  - Native commands are handled by hub controls.
+
+Permission policies (thread setting `permission`):
+
+| Policy | Behaviour |
+| --- | --- |
+| `allow-all` (default) | Every tool request is approved once by policy and recorded on the activity timeline. |
+| `ask` | The request becomes a pending approval in the thread. The operator answers via `POST /api/agents/threads/<id>/approvals/<aid>`. Unanswered requests are rejected after `HUB_APPROVAL_TIMEOUT` seconds. |
+
+Questions from Copilot (`elicitation/create`) become `question` approvals and are answered with a schema-checked form.
+
+Copilot's startup and file notices (`Info: …`, `Warning: …`) are recorded as activity, never as reply text.
+
+Copilot extensions are not allowed to launch (each thread would start its own copy) unless `HUB_ACP_EXTENSIONS=allow` is set.
+
+Protocol traffic is logged, with the operator key and tokens redacted, to `<data>/agents/acp-logs/thread-<id>.log` (mode 0600, rotated at 4 MB).
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `HUB_COPILOT_TRANSPORT` | `acp` | `cli` selects the previous one-process-per-turn `copilot -p` transport. |
+| `HUB_ACP_IDLE_SECONDS` | 900 | An idle agent process is closed after this many seconds; the next turn reloads its session. |
+| `HUB_ACP_MAX_HOSTS` | 6 | Maximum number of idle processes kept. Busy processes are never evicted. |
+| `HUB_ACP_TIMEOUT` | 90 | Timeout for setup requests (`initialize`, `session/new`, `session/load`, settings). |
+| `HUB_ACP_CANCEL_GRACE` | 10 | Seconds after `session/cancel` before the process is killed. |
+| `HUB_APPROVAL_TIMEOUT` | 1800 | Seconds an `ask` approval or question waits before it expires. |
+| `HUB_ACP_EXTENSIONS` | deny | Set to `allow` to let Copilot extensions launch. |
+| `HUB_MCP` | 1 | Set to `0` to stop offering `hub_mcp.py` as an ACP MCP server. |
+| `HUB_RICH_ROOTS` | none | Extra directories (separated by `os.pathsep`) that the thread file viewer may serve. |
+
+Hub tools:
+- Each agent process runs with these variables, so `python3 <hub>/hub_mcp.py call <tool> '<json>'` and `hubctl` work from the agent's shell:
+  - `HUB_THREAD_ID`, `HUB_DATA_DIR` and `HUB_AGENT_DIR`;
+  - `HUB_JOB_TOKEN`, a per-process token that is assigned to each running turn and is valid only while a turn runs.
+- `hub_mcp.py` is also offered to Copilot through ACP `mcpServers`. Copilot organisation policy currently blocks MCP servers that are not in its registry. The hub records that once as a status line, and agents use the shell form described in `agent_presentation.md`.
+
+The thread file viewer (`GET /api/agents/threads/<id>/file?path=`):
+- Serves only files whose real path is inside the thread's project folder (`HUB_AGENT_CWD` or the home folder when the thread has no project), the log assets, or `HUB_RICH_ROOTS`.
+- Rejects hidden path components, hub storage, files over 25 MB, and any type other than csv, tsv, json, txt, md, html, svg and common image formats.
+- Every response has a CSP. HTML and SVG are sandboxed (`sandbox allow-scripts`).
+
 ## 5. Security
 
 The CLIs run **without approval prompts or sandboxing**, with your full user permissions, exactly like the Copilot and Antigravity backends. Only unlock agents on a machine and network you trust; see the Security section of the README.
@@ -67,6 +118,10 @@ The CLIs run **without approval prompts or sandboxing**, with your full user per
 - Claude Code has no machine-readable model listing, so the model menu shows the three aliases. Pass a full model name through the CLI's own config if you need another.
 - Codex model names come from its local cache; if absent the picker shows only "Default model".
 - A first turn that created a session but failed before the hub noticed is resumed on the next turn, which is the intended behaviour.
+- Copilot ACP:
+  - Background work that Copilot keeps running after a turn ends is only visible on the next turn.
+  - Subagent events depend on Copilot's vendor notifications (`github.com/copilot/sessionEvent`); older or newer CLIs may omit them.
+  - Commands that change Copilot's global configuration (`/mcp`, `/plugin`, `/sandbox`) and `/share` are refused.
 - If a CLI changes its flags or event format, `make doctor` may still say `READY`. Run a test thread after upgrading the CLI.
 
 ## 7. Adding another backend

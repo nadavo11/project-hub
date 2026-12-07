@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Reboot-persistent, idle-cost-free dispatcher for private Project Hub threads."""
 
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 import argparse
 import fcntl
@@ -8,15 +9,20 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
+import secrets
 import selectors
 import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 
+from acp_client import ACPClient, ACPError, METHOD_NOT_FOUND
 from agent_chat import (
     BACKENDS,
+    COMMAND_SUPPORT,
     AgentStore,
     clean_agent_env,
     default_executable,
@@ -44,6 +50,16 @@ The hub validates the block and starts each worker in this project (max 5 per tu
 Write each brief as a professional, self-contained prompt. Spawn only what is needed; otherwise answer directly.
 
 """
+
+
+def presentation():
+    """The always-on communication protocol (agent_presentation.md), when installed."""
+    try:
+        text = (ROOT / "agent_presentation.md").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    text = text.replace("<hub>", str(ROOT))
+    return f"\n{text[:20000]}\n" if text else ""
 
 
 def prompt_for(job, backend=None):
@@ -85,7 +101,7 @@ Max 5 per call, 10 active and 20 wake-ups per thread.
 {log_guide(DATA / "log-assets", DATA / "log.json")}
 If input is needed, ask in your final response and stop; the operator can reply here.
 If a previous turn was interrupted, inspect the current state before repeating side effects.
-
+{presentation()}
 Authenticated operator request (thread title is context, not a separate instruction):
 Title: {job['title']}
 {context}{job['text']}
@@ -111,8 +127,766 @@ def _text(value):
     return str(value or "")[:8000]
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Copilot ACP transport: one long-lived `copilot --acp` host per active thread, reused across turns.
+
+VENDOR = "github.com/copilot"
+VENDOR_EVENTS = [
+    "assistant.turn_start", "assistant.turn_end", "assistant.idle", "session.idle",
+    "subagent.started", "subagent.completed", "subagent.failed",
+    "session.compaction_start", "session.compaction_complete",
+]
+NOTICE = re.compile(r"(Info|Warning|Error): [^\n]*$")
+NOTICE_KINDS = {"Info": "status", "Warning": "session.warning", "Error": "session.error"}
+CONTENT_UPDATES = {"agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan",
+                   "user_message_chunk"}
+MODE_URL = "https://agentclientprotocol.com/protocol/session-modes#"
+OUTPUT_LIMIT = 16000
+DIFF_LIMIT = 64000
+STOP_NOTE = "Stopped. Review activity before continuing; prior changes are not undone."
+
+
+def env_number(name, default, minimum=0.0):
+    try:
+        value = float(os.environ.get(name, default))
+    except ValueError:
+        value = float(default)
+    return max(minimum, value)
+
+
+def _clip(text, limit):
+    text = str(text or "")
+    if len(text) <= limit:
+        return text
+    head = int(limit * 0.75)
+    return text[:head] + f"\n[... {len(text) - limit} characters omitted ...]\n" + text[len(text) - (limit - head):]
+
+
+def _small(value, limit=4000, depth=0):
+    """Bound tool arguments for storage without changing their shape."""
+    if isinstance(value, str):
+        return _clip(value, limit)
+    if depth >= 6:
+        return "..."
+    if isinstance(value, dict):
+        return {str(key)[:200]: _small(item, limit, depth + 1) for key, item in list(value.items())[:100]}
+    if isinstance(value, list):
+        return [_small(item, limit, depth + 1) for item in value[:200]]
+    return value
+
+
+def _agent_of(message):
+    meta = message.get("_meta") if isinstance(message.get("_meta"), dict) else {}
+    vendor = meta.get(VENDOR) if isinstance(meta.get(VENDOR), dict) else {}
+    return str(vendor.get("agentId") or "")
+
+
+def _chunk_text(update):
+    content = update.get("content") if isinstance(update.get("content"), dict) else {}
+    return str(content.get("text") or "") if content.get("type", "text") == "text" else ""
+
+
+def _tool_output(update):
+    """(output summary, diffs, error) from an ACP tool_call(_update)."""
+    texts, diffs, error = [], [], None
+    for item in update.get("content") or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "content":
+            inner = item.get("content") if isinstance(item.get("content"), dict) else {}
+            if inner.get("type") == "text":
+                texts.append(str(inner.get("text") or ""))
+            elif inner.get("type") in ("resource_link", "resource"):
+                texts.append(str(inner.get("uri") or (inner.get("resource") or {}).get("uri") or ""))
+        elif item.get("type") == "diff":
+            diffs.append({"path": str(item.get("path") or ""), "old": str(item.get("oldText") or ""),
+                          "new": str(item.get("newText") or "")})
+    raw = update.get("rawOutput")
+    if isinstance(raw, dict):
+        if raw.get("code") or (update.get("status") == "failed" and raw.get("message")):
+            error = {"code": str(raw.get("code") or "error")[:100], "message": _clip(raw.get("message") or "", 2000)}
+        if not texts:
+            content = raw.get("content") if isinstance(raw.get("content"), str) else raw.get("detailedContent")
+            if isinstance(content, str):
+                texts.append(content)
+    elif isinstance(raw, str) and not texts:
+        texts.append(raw)
+    return _clip("\n".join(text for text in texts if text), OUTPUT_LIMIT), diffs, error
+
+
+def _cap_diffs(diffs):
+    if sum(len(item["old"]) + len(item["new"]) for item in diffs) <= DIFF_LIMIT:
+        return diffs, False
+    share = max(500, DIFF_LIMIT // max(1, 2 * len(diffs)))
+    return [{"path": item["path"], "old": _clip(item["old"], share), "new": _clip(item["new"], share)}
+            for item in diffs[:50]], True
+
+
+class UnsupportedCommand(Exception):
+    pass
+
+
+class AcpHost:
+    """A `copilot --acp` process serving one hub thread (and, once opened, its Copilot session)."""
+
+    def __init__(self, coordinator, thread, cwd, executable):
+        self.coordinator = coordinator
+        self.store = coordinator.store
+        self.thread = thread
+        self.cwd = str(cwd)
+        self.token = secrets.token_urlsafe(24)
+        self.session_id = None
+        self.turn = None
+        self.phase = "idle"  # idle | load | new | setup | turn
+        self.busy = False
+        self.last_used = time.time()
+        self.config = {}
+        self.commands = None
+        self.setup_notes = []
+        self.warned = set()
+        env = clean_agent_env()
+        scratch = self.store.directory / "tmp"
+        scratch.mkdir(mode=0o700, exist_ok=True)
+        env.update({"TMPDIR": str(scratch), "HUB_JOB_TOKEN": self.token, "HUB_AGENT_DIR": str(self.store.directory),
+                    "HUB_THREAD_ID": str(thread), "HUB_DATA_DIR": str(DATA)})
+        self.client = ACPClient(
+            [executable, "--acp", "--no-auto-update", "--no-color"], self.cwd, env,
+            on_notification=self.on_notification, on_request=self.on_request,
+            log_path=self.store.directory / "acp-logs" / f"thread-{thread}.log",
+            redact=(self.store.key, self.token),
+        )
+
+    @property
+    def alive(self):
+        return self.client.alive
+
+    @property
+    def pid(self):
+        return self.client.pid
+
+    def start(self, timeout):
+        self.client.start()
+        result = self.client.request("initialize", {
+            "protocolVersion": 1,
+            "clientInfo": {"name": "projecthub", "title": "Project Hub", "version": "2"},
+            "clientCapabilities": {
+                "fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False,
+                "elicitation": {"form": {}},
+                "_meta": {VENDOR: {"interactive": True, "events": VENDOR_EVENTS}},
+            },
+        }, timeout=timeout) or {}
+        if result.get("protocolVersion") != 1:
+            raise RuntimeError(f"Unsupported ACP protocol version {result.get('protocolVersion')!r}.")
+        self.capabilities = result.get("agentCapabilities") or {}
+        return self
+
+    def close(self):
+        self.client.close()
+
+    # -- session -----------------------------------------------------------------------------------------
+    def open(self, job, mcp_servers, timeout):
+        """Attach this host to the thread's Copilot session: 'reused', 'loaded' or 'new'."""
+        if self.session_id:
+            if self.session_id != job["session_id"]:
+                raise RuntimeError("This agent host belongs to a different Copilot session.")
+            return "reused"
+        prior = self.store.prior_turns(job)
+        if prior["ran"] or prior["done"]:
+            self.phase = "load"
+            try:
+                result = self.client.request("session/load", {
+                    "sessionId": job["session_id"], "cwd": self.cwd, "mcpServers": mcp_servers}, timeout=timeout)
+            except ACPError as error:
+                if not self.alive or prior["done"]:
+                    raise RuntimeError(f"Could not resume Copilot session {job['session_id']}: {error}") from error
+            else:
+                self.session_id = job["session_id"]
+                self.absorb(result)
+                self.phase = "setup"
+                return "loaded"
+        self.phase = "new"
+        result = self.client.request("session/new", {"cwd": self.cwd, "mcpServers": mcp_servers},
+                                     timeout=timeout) or {}
+        session_id = result.get("sessionId")
+        if not isinstance(session_id, str) or not session_id:
+            raise RuntimeError("Copilot did not return a session id.")
+        self.store.bind_session(job, session_id)
+        if job["session_id"] != session_id:
+            raise RuntimeError("Copilot opened a new session but this thread could not be bound to it; "
+                               "thread matching was not confirmed.")
+        self.session_id = session_id
+        self.absorb(result)
+        self.phase = "setup"
+        return "new"
+
+    def absorb(self, result):
+        if not isinstance(result, dict):
+            return
+        if isinstance(result.get("configOptions"), list):
+            self.config["options"] = result["configOptions"]
+        if isinstance(result.get("modes"), dict):
+            self.config["modes"] = result["modes"]
+        models = result.get("models")
+        if isinstance(models, dict) and models.get("currentModelId"):
+            self.config["models"] = {"currentModelId": models["currentModelId"]}
+        self.save_config()
+
+    def save_config(self):
+        if self.config:
+            self.store.set_snapshot(self.thread, config={**self.config, "at": time.time()})
+
+    def option(self, config_id):
+        return next((item for item in self.config.get("options") or []
+                     if isinstance(item, dict) and item.get("id") == config_id), None)
+
+    def apply(self, turn, settings):
+        """Bring the live session in line with the thread's settings before the prompt."""
+        def choose(config_id, wanted):
+            option = self.option(config_id)
+            if option is None:
+                return None, None
+            values = [str(item.get("value")) for item in option.get("options") or [] if isinstance(item, dict)]
+            match = next((value for value in values if value == wanted or value.endswith("#" + wanted)), None)
+            return option, match
+
+        for config_id, wanted in (("model", settings.get("model")), ("mode", settings.get("mode")),
+                                  ("reasoning_effort", settings.get("effort")), ("allow_all", "off")):
+            if not wanted:
+                continue
+            option, value = choose(config_id, wanted)
+            if option is None:
+                if config_id == "model":
+                    self.set_model_fallback(turn, wanted)
+                continue
+            if value is None:
+                turn.warn(f"Copilot does not offer {config_id} '{wanted}' for this session; "
+                          f"keeping {option.get('currentValue')}.")
+                continue
+            if option.get("currentValue") == value:
+                continue
+            try:
+                result = self.client.request("session/set_config_option", {
+                    "sessionId": self.session_id, "configId": config_id, "value": value}, timeout=30)
+            except ACPError as error:
+                if not self.alive:
+                    raise
+                turn.warn(f"Could not set {config_id} to '{wanted}': {error}")
+                continue
+            if isinstance(result, dict) and isinstance(result.get("configOptions"), list):
+                self.config["options"] = result["configOptions"]
+            else:
+                option["currentValue"] = value
+            self.save_config()
+
+    def set_model_fallback(self, turn, model):
+        current = (self.config.get("models") or {}).get("currentModelId")
+        if current == model:
+            return
+        try:
+            self.client.request("session/set_model", {"sessionId": self.session_id, "modelId": model}, timeout=30)
+            self.config["models"] = {"currentModelId": model}
+            self.save_config()
+        except ACPError as error:
+            if not self.alive:
+                raise
+            turn.warn(f"Could not switch the model to '{model}': {error}")
+
+    def flush_setup_notes(self, turn):
+        """Startup messages (blocked MCP servers, connector problems) are warnings, never reply text.
+
+        Each distinct message is recorded once per thread, not on every host start or turn.
+        """
+        text, self.setup_notes = "".join(self.setup_notes), []
+        # Copilot sends each startup warning as its own chunk without a trailing newline.
+        for line in re.split(r"\n|(?=Warning: )", text):
+            line = line.strip()[:2000]
+            if not line or line in self.warned:
+                continue
+            self.warned.add(line)
+            kind = "session.warning"
+            if "blocked by policy" in line and "'projecthub'" in line:
+                kind, line = "status", (
+                    "Hub MCP tools are blocked by the organization's Copilot policy (" + line.removeprefix("Warning: ")
+                    + "). The agent uses `python3 " + str(ROOT / "hub_mcp.py") + " call <tool> '<json>'` from its shell instead.")
+            if not turn.store.has_event(self.thread, kind, line):
+                turn.store.event(turn.job, kind, line)
+
+    # -- incoming ----------------------------------------------------------------------------------------
+    def on_notification(self, method, params):
+        if method == "session/update":
+            update = params.get("update") if isinstance(params.get("update"), dict) else {}
+            kind = update.get("sessionUpdate")
+            if kind in CONTENT_UPDATES:
+                turn = self.turn
+                if self.phase == "turn" and turn is not None:
+                    turn.on_update(kind, update)
+                elif kind == "agent_message_chunk" and self.phase in ("new", "setup"):
+                    self.setup_notes.append(_chunk_text(update))
+                # Anything else is history replayed by session/load (already recorded) and is dropped.
+                return
+            self.on_snapshot(kind, update)
+        elif method == f"{VENDOR}/sessionEvent":
+            turn = self.turn
+            if self.phase == "turn" and turn is not None:
+                turn.on_vendor(params)
+
+    def on_snapshot(self, kind, update):
+        if kind == "available_commands_update":
+            commands = []
+            for item in update.get("availableCommands") or []:
+                if isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"].strip():
+                    hint = item.get("input") if isinstance(item.get("input"), dict) else {}
+                    commands.append({"name": item["name"].strip()[:100],
+                                     "description": str(item.get("description") or "")[:600],
+                                     "hint": str(hint.get("hint") or "")[:200]})
+            self.commands = commands
+            self.store.set_snapshot(self.thread, commands=commands)
+            self.store.set_cache("commands:copilot", commands)
+        elif kind == "config_option_update" and isinstance(update.get("configOptions"), list):
+            self.config["options"] = update["configOptions"]
+            self.save_config()
+        elif kind == "current_mode_update":
+            self.config.setdefault("modes", {})["currentModeId"] = update.get("currentModeId")
+            self.save_config()
+        elif kind == "usage_update":
+            context = {"used": update.get("used"), "size": update.get("size"), "at": time.time()}
+            self.store.set_snapshot(self.thread, context=context)
+            turn = self.turn
+            if self.phase == "turn" and turn is not None:
+                turn.on_usage(context)
+
+    def on_request(self, method, params):
+        turn = self.turn
+        if method == "session/request_permission":
+            if turn is None:
+                return {"outcome": {"outcome": "cancelled"}}
+            return turn.on_permission(params)
+        if method == "elicitation/create":
+            if turn is None:
+                return {"action": "cancel"}
+            return turn.on_question(params)
+        raise ACPError(f"{method} is not supported by Project Hub.", METHOD_NOT_FOUND)
+
+
+class AcpTurn:
+    """Records one prompt turn of an ACP host into the store."""
+
+    def __init__(self, coordinator, host, job):
+        self.coordinator = coordinator
+        self.store = coordinator.store
+        self.host = host
+        self.job = job
+        self.lock = threading.RLock()
+        self.segment = []
+        self.segments = []
+        self.draft = ""
+        self.draft_at = 0.0
+        self.tools = {}
+        self.streams = {}  # (kind, agent) -> {"n", "text", "dirty"} for thoughts and subagent messages
+        self.spawned = {}  # subagent id -> spawning toolCallId
+        self.subagents = {}
+        self.compactions = 0
+        self.cancelled = threading.Event()
+
+    def warn(self, text):
+        self.store.event(self.job, "session.warning", text)
+
+    # -- streaming content -------------------------------------------------------------------------------
+    def on_update(self, kind, update):
+        agent = _agent_of(update)
+        with self.lock:
+            if kind == "agent_message_chunk":
+                text = _chunk_text(update)
+                notice = NOTICE.match(text) if not agent and not "".join(self.segment).strip() else None
+                if notice:
+                    # Copilot's own notices ("Info: <file>", "Info: Operation cancelled by user") arrive as
+                    # standalone message chunks; they are activity, not part of the reply.
+                    self.store.event(self.job, NOTICE_KINDS[notice.group(1)], text.strip()[:2000])
+                elif agent:
+                    self._stream("assistant", agent, text)
+                else:
+                    self.segment.append(text)
+            elif kind == "agent_thought_chunk":
+                self._stream("thought", agent, _chunk_text(update))
+            elif kind == "tool_call":
+                self.close_text(agent)
+                self.tool(update, agent)
+            elif kind == "tool_call_update":
+                self.tool(update, agent)
+            elif kind == "plan":
+                entries = [{"content": str(item.get("content") or "")[:2000], "priority": item.get("priority"),
+                            "status": item.get("status")}
+                           for item in update.get("entries") or [] if isinstance(item, dict)]
+                self.store.record(self.job, "plan", "plan", text="Plan", status="updated",
+                                  data={"entries": entries[:100]}, agent=agent, replace=True)
+
+    def _stream(self, kind, agent, text):
+        entry = self.streams.setdefault((kind, agent), {"n": 0, "text": "", "dirty": False})
+        entry["text"] += text
+        entry["dirty"] = True
+
+    def _flush_stream(self, kind, agent, done=False):
+        entry = self.streams.get((kind, agent))
+        if not entry or not (entry["dirty"] or done) or not entry["text"].strip():
+            if done and entry:
+                entry.update(text="", dirty=False)
+            return
+        prefix = "msg" if kind == "assistant" else "thought"
+        self.store.record(self.job, kind, f"{prefix}:{agent}:{entry['n']}", text=entry["text"][-16000:],
+                          status="done" if done else "streaming", agent=agent,
+                          parent=self.spawned.get(agent, "") if agent else "")
+        entry["dirty"] = False
+        if done:
+            entry.update(n=entry["n"] + 1, text="")
+
+    def close_text(self, agent):
+        """A tool call ends the current text segment of that agent."""
+        self._flush_stream("thought", agent, done=True)
+        if agent:
+            self._flush_stream("assistant", agent, done=True)
+            return
+        text = "".join(self.segment).strip()
+        self.segment = []
+        if text:
+            self.segments.append(text)
+            self.store.event(self.job, "assistant", text)
+        if self.draft:
+            self.draft = ""
+            self.store.set_draft(self.job, "")
+
+    def flush(self, final=False):
+        with self.lock:
+            for kind, agent in list(self.streams):
+                self._flush_stream(kind, agent, done=final)
+            if final:
+                self.close_text("")
+                return
+            text = "".join(self.segment)
+            if text != self.draft and time.time() - self.draft_at >= 0.25:
+                self.draft, self.draft_at = text, time.time()
+                self.store.set_draft(self.job, text)
+
+    def response(self):
+        return self.segments[-1] if self.segments else ""
+
+    def tool(self, update, agent):
+        call_id = str(update.get("toolCallId") or "")
+        if not call_id:
+            return
+        now = time.time()
+        info = self.tools.get(call_id)
+        data = {}
+        if info is None:
+            info = self.tools[call_id] = {"started": now, "agent": agent, "status": "pending"}
+            data = {"title": "", "kind": "other", "input": {}, "output": "", "diffs": [], "locations": [],
+                    "started": now, "ended": None, "duration": None, "error": None, "permission": None}
+        if update.get("title"):
+            data["title"] = str(update["title"])[:500]
+        if update.get("kind"):
+            data["kind"] = str(update["kind"])[:40]
+        if "rawInput" in update:
+            data["input"] = _small(update.get("rawInput"))
+        if isinstance(update.get("locations"), list):
+            data["locations"] = [{"path": str(item.get("path") or ""), **({"line": item["line"]} if
+                                 isinstance(item.get("line"), int) else {})}
+                                 for item in update["locations"][:50] if isinstance(item, dict)]
+        if update.get("content") is not None or "rawOutput" in update:
+            output, diffs, error = _tool_output(update)
+            if output:
+                data["output"] = output
+            if diffs:
+                data["diffs"], truncated = _cap_diffs(diffs)
+                if truncated:
+                    data["truncated"] = True
+            if error:
+                data["error"] = error
+        status = update.get("status") if update.get("status") in (
+            "pending", "in_progress", "completed", "failed") else None
+        if status:
+            info["status"] = status
+        if status in ("completed", "failed") and "ended" not in info:
+            info["ended"] = now
+            data["ended"], data["duration"] = now, round(now - info["started"], 3)
+        agent = info["agent"] or agent
+        self.store.record(self.job, "tool", call_id, text=data.get("title") or None, status=status, data=data,
+                          agent=agent, parent=self.spawned.get(agent, "") if agent else "")
+
+    def close_tools(self, reason):
+        """Tool calls still open when the turn is stopped did not complete."""
+        now = time.time()
+        with self.lock:
+            for call_id, info in self.tools.items():
+                if info["status"] in ("pending", "in_progress"):
+                    info["status"] = "failed"
+                    self.store.record(self.job, "tool", call_id, status="failed", data={
+                        "ended": now, "duration": round(now - info["started"], 3),
+                        "error": {"code": "cancelled", "message": reason}})
+
+    def on_usage(self, context):
+        self.store.record(self.job, "usage", "usage", text=f"{context['used']} / {context['size']} tokens",
+                          data={"used": context["used"], "size": context["size"]})
+
+    def on_vendor(self, params):
+        kind = str(params.get("type") or "")
+        data = params.get("data") if isinstance(params.get("data"), dict) else {}
+        agent = str(params.get("agentId") or data.get("agentId") or "")
+        now = time.time()
+        with self.lock:
+            if kind == "subagent.started" and agent:
+                parent = str(data.get("toolCallId") or "")
+                self.spawned[agent] = parent
+                self.subagents[agent] = now
+                name = str(data.get("agentDisplayName") or data.get("agentName") or "subagent")[:200]
+                self.store.record(self.job, "subagent", agent, text=name, status="running", agent=agent,
+                                  parent=parent, data={
+                                      "name": name, "type": str(data.get("agentName") or ""),
+                                      "description": str(data.get("agentDescription") or "")[:1000],
+                                      "model": str(data.get("model") or ""), "started": now, "ended": None,
+                                      "duration": None})
+                if parent in self.tools:
+                    self.store.record(self.job, "tool", parent, data={"subagent": agent})
+            elif kind in ("subagent.completed", "subagent.failed") and agent:
+                self._flush_stream("thought", agent, done=True)
+                self._flush_stream("assistant", agent, done=True)
+                started = self.subagents.get(agent, now)
+                duration = data.get("durationMs")
+                summary = {"ended": now, "duration": round(duration / 1000, 3) if isinstance(duration, (int, float))
+                           else round(now - started, 3)}
+                for key, source in (("tool_calls", "totalToolCalls"), ("tokens", "totalTokens")):
+                    if isinstance(data.get(source), int):
+                        summary[key] = data[source]
+                if data.get("error"):
+                    summary["error"] = _clip(data["error"], 2000)
+                self.store.record(self.job, "subagent", agent, agent=agent, data=summary,
+                                  status="completed" if kind == "subagent.completed" else "failed")
+            elif kind == "session.compaction_start":
+                self.compactions += 1
+                self.store.record(self.job, "compaction", f"compaction:{self.compactions}", text="Compacting context",
+                                  status="running", data={**_small(data, 500), "started": now})
+            elif kind == "session.compaction_complete":
+                number = max(1, self.compactions)
+                ok = data.get("success", True) is not False
+                self.store.record(self.job, "compaction", f"compaction:{number}",
+                                  text="Context compacted" if ok else "Compaction failed",
+                                  status="completed" if ok else "failed", data={**_small(data, 2000), "ended": now})
+
+    # -- approvals -----------------------------------------------------------------------------------------
+    def wait_approval(self, approval_id):
+        deadline = time.time() + env_number("HUB_APPROVAL_TIMEOUT", 1800, 1)
+        while True:
+            row = self.store.approval(approval_id)
+            if not row:
+                return "cancelled", None
+            if row["state"] != "pending":
+                return row["state"], row["answer"]
+            if self.cancelled.is_set() or self.coordinator.stopping.is_set() or not self.host.alive:
+                if self.store.settle_approval(approval_id, "cancelled"):
+                    return "cancelled", None
+                continue
+            if time.time() >= deadline:
+                if self.store.settle_approval(approval_id, "expired"):
+                    return "expired", None
+                continue
+            time.sleep(0.25)
+
+    def on_permission(self, params):
+        tool = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
+        call_id = str(tool.get("toolCallId") or "")[:200] or f"permission:{secrets.token_hex(4)}"
+        options = [{"optionId": str(item["optionId"]), "name": str(item.get("name") or item["optionId"])[:200],
+                    "kind": str(item.get("kind") or "")}
+                   for item in params.get("options") or [] if isinstance(item, dict) and item.get("optionId")]
+        if not options:
+            return {"outcome": {"outcome": "cancelled"}}
+        raw_input = _small(tool.get("rawInput") or {})
+        title = str(tool.get("title") or (raw_input.get("command") if isinstance(raw_input, dict) else "")
+                    or call_id)[:500]
+        extension = call_id.startswith("extension-launch")
+        agent = _agent_of(tool) or _agent_of(params)
+        if not extension and call_id not in self.tools:
+            with self.lock:
+                self.tool({**tool, "toolCallId": call_id}, agent)
+
+        def pick(*kinds):
+            for wanted in kinds:
+                for item in options:
+                    if item["kind"] == wanted or item["optionId"] == wanted:
+                        return item["optionId"]
+            return None
+
+        base = {"title": title, "kind": str(tool.get("kind") or ""), "input": raw_input, "options": options,
+                "decision": None, "by": None, "approval": None}
+
+        def settle(option, by, status):
+            self.store.record(self.job, "permission", call_id, text=title, status=status, agent=agent,
+                              data={**base, "decision": option, "by": by})
+            if not extension:
+                self.store.record(self.job, "tool", call_id, data={"permission": {"decision": option, "by": by}})
+            if option is None:
+                return {"outcome": {"outcome": "cancelled"}}
+            return {"outcome": {"outcome": "selected", "optionId": option}}
+
+        if self.cancelled.is_set():
+            return settle(None, "cancel", "cancelled")
+        if extension and os.environ.get("HUB_ACP_EXTENSIONS", "deny") != "allow":
+            # User CLI extensions (e.g. chat bridges) must not start once per hub host.
+            return settle(pick("reject_once", "reject_always"), "policy", "rejected")
+        if self.store.settings(self.job["thread"])["permission"] != "ask":
+            return settle(pick("allow_once", "allow_always") or options[0]["optionId"], "policy", "approved")
+        approval = self.store.create_approval(self.job, "permission", call_id, {
+            "toolCall": {"toolCallId": call_id, "title": title, "kind": base["kind"],
+                         "status": tool.get("status") or "pending", "rawInput": raw_input},
+            "options": options})
+        base["approval"] = approval["id"]
+        self.store.record(self.job, "permission", call_id, text=title, status="pending", agent=agent, data=base)
+        state, answer = self.wait_approval(approval["id"])
+        if state == "answered" and isinstance(answer, dict) and answer.get("option_id"):
+            option = answer["option_id"]
+            kind = next((item["kind"] for item in options if item["optionId"] == option), "")
+            return settle(option, "user", "approved" if kind.startswith("allow") else "rejected")
+        if state == "expired":
+            return settle(pick("reject_once", "reject_always"), "timeout", "expired")
+        return settle(None, "user" if state == "answered" else "cancel", "cancelled")
+
+    def on_question(self, params):
+        if params.get("mode", "form") != "form":
+            return {"action": "decline"}
+        message = str(params.get("message") or "")[:4000]
+        schema = params.get("requestedSchema") if isinstance(params.get("requestedSchema"), dict) else {}
+        approval = self.store.create_approval(self.job, "question", params.get("toolCallId") or "", {
+            "message": message, "requestedSchema": schema, "toolCallId": params.get("toolCallId")})
+        call_id = f"question:{approval['id']}"
+        base = {"message": message, "schema": schema, "answer": None, "by": None, "approval": approval["id"]}
+        self.store.record(self.job, "question", call_id, text=message[:300], status="pending", data=base)
+        state, answer = self.wait_approval(approval["id"])
+        action = answer.get("action") if state == "answered" and isinstance(answer, dict) else None
+        if action == "accept":
+            self.store.record(self.job, "question", call_id, status="answered",
+                              data={"answer": answer.get("content"), "by": "user"})
+            return {"action": "accept", "content": answer.get("content") or {}}
+        status = {"decline": "declined", "cancel": "cancelled"}.get(action) or \
+            ("expired" if state == "expired" else "cancelled")
+        by = "user" if action else ("timeout" if state == "expired" else "cancel")
+        self.store.record(self.job, "question", call_id, status=status, data={"by": by})
+        return {"action": "decline" if action == "decline" else "cancel"}
+
+    # -- the turn ------------------------------------------------------------------------------------------
+    def run(self, text):
+        host = self.host
+        host.flush_setup_notes(self)
+        host.phase = "turn"
+        pending = host.client.request_async("session/prompt", {
+            "sessionId": host.session_id, "prompt": [{"type": "text", "text": text}]})
+        cancel_at = None
+        grace = env_number("HUB_ACP_CANCEL_GRACE", 10, 0.5)
+        while not pending.event.wait(0.25):
+            self.flush()
+            if cancel_at is None and (self.coordinator.stopping.is_set() or self.store.cancelled(self.job["id"])):
+                cancel_at = time.time()
+                self.cancelled.set()
+                try:
+                    host.client.notify("session/cancel", {"sessionId": host.session_id})
+                except ACPError:
+                    pass
+            elif cancel_at is not None and time.time() - cancel_at > grace:
+                # Copilot did not wind the turn down in time: kill the host (the next turn reloads the session).
+                host.close()
+                break
+        self.flush(final=True)
+        try:
+            result = pending.wait(0) or {}
+        except ACPError:
+            if self.cancelled.is_set():
+                return "cancelled"
+            raise
+        usage = result.get("usage") if isinstance(result, dict) else None
+        if isinstance(usage, dict):
+            tokens = {key: usage[key] for key in ("inputTokens", "outputTokens", "totalTokens", "thoughtTokens",
+                                                  "cachedReadTokens", "cachedWriteTokens")
+                      if isinstance(usage.get(key), (int, float))}
+            if tokens:
+                self.store.record(self.job, "usage", "usage", data={"turn": tokens})
+        return str(result.get("stopReason") or "end_turn")
+
+
+class AcpPool:
+    """Long-lived Copilot ACP hosts keyed by thread, with idle eviction and an LRU cap."""
+
+    def __init__(self, coordinator):
+        self.coordinator = coordinator
+        self.hosts = OrderedDict()
+        self.lock = threading.Lock()
+        self.idle_seconds = env_number("HUB_ACP_IDLE_SECONDS", 900, 1)
+        self.max_hosts = int(env_number("HUB_ACP_MAX_HOSTS", 6, 1))
+        self.timeout = env_number("HUB_ACP_TIMEOUT", 90, 1)
+
+    def acquire(self, job, cwd, executable):
+        thread = job["thread"]
+        stale = []
+        with self.lock:
+            host = self.hosts.get(thread)
+            if host is not None and (not host.alive or host.cwd != str(cwd)):
+                stale.append(self.hosts.pop(thread))
+                host = None
+            if host is not None:
+                if host.busy:
+                    raise RuntimeError("This thread's agent host is still busy with another turn.")
+                fresh = False
+                self.hosts.move_to_end(thread)
+            else:
+                while len(self.hosts) >= self.max_hosts:
+                    victim = next((key for key, item in self.hosts.items() if not item.busy), None)
+                    if victim is None:
+                        break
+                    stale.append(self.hosts.pop(victim))
+                host = self.hosts[thread] = AcpHost(self.coordinator, thread, cwd, executable)
+                fresh = True
+            host.busy = True
+        for item in stale:
+            item.close()
+        if fresh:
+            try:
+                host.start(self.timeout)
+            except BaseException:
+                self.discard(host)
+                raise
+        return host, fresh
+
+    def discard(self, host):
+        with self.lock:
+            if self.hosts.get(host.thread) is host:
+                del self.hosts[host.thread]
+        host.close()
+
+    def release(self, host):
+        with self.lock:
+            host.busy = False
+            host.turn = None
+            host.phase = "idle"
+            host.last_used = time.time()
+            dead = not host.alive
+        if dead:
+            self.discard(host)
+
+    def evict_idle(self, now=None):
+        now = time.time() if now is None else now
+        with self.lock:
+            victims = [host for host in self.hosts.values() if not host.busy and
+                       (not host.alive or now - host.last_used > self.idle_seconds)]
+            for host in victims:
+                del self.hosts[host.thread]
+        for host in victims:
+            host.close()
+        return len(victims)
+
+    def close_all(self):
+        with self.lock:
+            victims, self.hosts = list(self.hosts.values()), OrderedDict()
+        for host in victims:
+            host.close()
+
+
 class Coordinator:
-    def __init__(self, store, executable, cwd, workers=3, backend=None, agy_executable=None):
+    def __init__(self, store, executable, cwd, workers=3, backend=None, agy_executable=None, transport=None):
         self.store = store
         self.executable = executable
         self.cwd = Path(cwd)
@@ -121,6 +895,97 @@ class Coordinator:
         self.copilot_executable = default_executable("copilot")
         self.agy_executable = agy_executable or default_executable("agy")
         self.stopping = threading.Event()
+        self.transport = (transport or os.environ.get("HUB_COPILOT_TRANSPORT") or "acp").strip().lower()
+        if self.transport not in ("acp", "cli"):
+            raise ValueError("HUB_COPILOT_TRANSPORT must be 'acp' or 'cli'.")
+        self.pool = AcpPool(self)
+
+    @staticmethod
+    def mcp_servers():
+        """Register the hub's MCP tool server with each Copilot session (when installed and not disabled)."""
+        script = ROOT / "hub_mcp.py"
+        if os.environ.get("HUB_MCP", "1") == "0" or not script.is_file():
+            return []
+        return [{"name": "projecthub", "command": sys.executable, "args": [str(script)], "env": []}]
+
+    def mcp_for(self, job):
+        servers = self.mcp_servers()
+        for server in servers:
+            server["env"] = [{"name": "HUB_THREAD_ID", "value": str(job["thread"])},
+                             {"name": "HUB_DATA_DIR", "value": str(DATA)},
+                             {"name": "HUB_AGENT_DIR", "value": str(self.store.directory)}]
+        return servers
+
+    def acp_prompt(self, job, host):
+        """Slash commands advertised by Copilot go verbatim (ACP semantics); everything else is wrapped."""
+        text = job["text"].strip()
+        match = re.match(r"^/([A-Za-z0-9][\w:.-]*)(?:\s|$)", text)
+        if match:
+            name = match.group(1)
+            listing = host.commands if host.commands is not None else self.store.get_cache("commands:copilot", [])
+            if name in {item.get("name") for item in listing or [] if isinstance(item, dict)}:
+                support = COMMAND_SUPPORT.get(name, {})
+                if support.get("support") == "unsupported":
+                    raise UnsupportedCommand(f"/{name} is not available in hub threads: {support.get('reason')}")
+                return text, name
+        return prompt_for(job, backend="copilot"), None
+
+    def run_job(self, job):
+        backend, executable = self.executable_for(job)
+        if backend == "copilot" and self.transport == "acp":
+            return self.run_job_acp(job, executable)
+        return self.run_job_cli(job)
+
+    def run_job_acp(self, job, executable):
+        host = None
+        try:
+            if self.stopping.is_set() or self.store.cancelled(job["id"]):
+                self.store.finish(job, "cancelled", error="Stopped before starting.")
+                return
+            cwd = project_directory(job.get("project", "")) or self.cwd
+            host, fresh = self.pool.acquire(job, cwd, executable)
+            turn = AcpTurn(self, host, job)
+            host.turn = turn
+            self.store.set_job_token(job, host.token)
+            if fresh:
+                self.store.event(job, "status", f"Copilot agent host started (ACP, PID {host.pid}). "
+                                 "Full user permissions per the thread's permission policy; actions are reported below.")
+            opened = host.open(job, self.mcp_for(job), self.pool.timeout)
+            if opened == "loaded":
+                self.store.event(job, "status", f"Resumed Copilot session {host.session_id}.")
+            host.apply(turn, self.store.settings(job["thread"]))
+            try:
+                text, command = self.acp_prompt(job, host)
+            except UnsupportedCommand as error:
+                self.store.finish(job, "failed", error=str(error))
+                return
+            stop = turn.run(text)
+            if turn.cancelled.is_set():
+                turn.close_tools("The turn was stopped.")
+                self.store.finish(job, "interrupted" if self.stopping.is_set() else "cancelled", error=STOP_NOTE)
+                return
+            response = turn.response()
+            if stop == "end_turn" and not response and command:
+                response = f"/{command} completed."
+            if stop in ("max_tokens", "max_turn_requests") and response:
+                turn.warn(f"Copilot stopped early ({stop}); the reply may be incomplete.")
+            elif stop == "refusal":
+                raise RuntimeError("Copilot refused this request." + (f" {response[:2000]}" if response else ""))
+            elif stop == "cancelled":
+                raise RuntimeError("Copilot cancelled the turn on its own. Inspect the activity before continuing.")
+            if not response:
+                raise RuntimeError("Copilot finished without a reply. Inspect the activity before sending a follow-up.")
+            self.store.finish(job, "done", response=response)
+        except Exception as error:
+            LOG.error("Turn %s failed: %s", job["id"], type(error).__name__)
+            message = str(error) or type(error).__name__
+            if host is not None and not host.alive:
+                tail = host.client.stderr_tail(1500)
+                message = f"The Copilot agent host stopped: {message}" + (f"\n{tail}" if tail else "")
+            self.store.finish(job, "failed", error=message)
+        finally:
+            if host is not None:
+                self.pool.release(host)
 
     def executable_for(self, job):
         kind = normalize_backend(job.get("backend"), self.backend)
@@ -263,7 +1128,7 @@ class Coordinator:
         elif kind == "error":
             self.store.event(job, "session.warning", str(event.get("message") or "Codex reported an error."))
 
-    def run_job(self, job):
+    def run_job_cli(self, job):
         process = None
         response = ""
         result = None
@@ -453,6 +1318,7 @@ class Coordinator:
                         if workspace_path.exists():
                             workspace = json.loads(workspace_path.read_text())
                             self.store.reconcile_channels({row["id"] for row in workspace["channels"]})
+                        self.pool.evict_idle()
                         for future in tuple(active):
                             if future.done():
                                 future.result()
@@ -465,6 +1331,7 @@ class Coordinator:
                         self.stopping.wait(1)
                 finally:
                     self.stopping.set()
+            self.pool.close_all()
             LOG.info("Coordinator stopped.")
 
 

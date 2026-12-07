@@ -1001,6 +1001,230 @@ class HTTPTests(unittest.TestCase):
         for path in ("/log-assets/..%2Fws.json", "/log-assets/../ws.json", "/log-assets/%2Fetc%2Fpasswd"):
             self.assertEqual(self.request(path)[0], 404, path)
 
+class AgentRuntimeHTTPTests(unittest.TestCase):
+    """HTTP surface of the agent runtime: SSE deltas, approvals, settings, commands, interrupt, file viewer."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        self.project = root / "project"
+        self.project.mkdir()
+        env = patch.dict("os.environ", {"HUB_AGENT_CWD": str(self.project), "HUB_RICH_ROOTS": ""})
+        env.start()
+        self.addCleanup(env.stop)
+        self.workspace = Workspace(root / "data" / "workspace.json")
+        channel = self.workspace.list("channels")[0]["id"]
+        self.server = HubServer(("127.0.0.1", 0), object(), self.workspace)
+        self.runner = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.runner.start()
+        quiet = patch("server.Handler.log_message")
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        self.store = self.server.agents
+        self.store.set_enabled(channel, True)
+        self.thread = self.store.create_thread(channel, {"title": "Runtime"})["id"]
+        status, _, headers = self.call("POST", "/api/agents/session", {"key": self.store.key}, cookie=False)
+        self.assertEqual(status, 200)
+        self.cookie = headers["Set-Cookie"].split(";")[0]
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.runner.join(5)
+
+    def call(self, method, path, body=None, cookie=True, raw=False):
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=10)
+        headers = {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.server.server_port}"}
+        if cookie:
+            headers["Cookie"] = self.cookie
+        connection.request(method, path, json.dumps(body) if body is not None else None, headers)
+        response = connection.getresponse()
+        data = response.read()
+        connection.close()
+        return response.status, (data if raw else json.loads(data)), dict(response.getheaders())
+
+    def url(self, suffix=""):
+        return f"/api/agents/threads/{self.thread}{suffix}"
+
+    def running_job(self, text="hello", nonce="n1"):
+        self.store.submit(self.thread, {"text": text, "nonce": nonce})
+        return self.store.claim()
+
+    def open_stream(self, since=None):
+        sock = socket.create_connection(("127.0.0.1", self.server.server_port), timeout=5)
+        query = f"?since={since}" if since is not None else ""
+        sock.sendall((f"GET {self.url('/stream')}{query} HTTP/1.1\r\nHost: 127.0.0.1:{self.server.server_port}\r\n"
+                      f"Cookie: {self.cookie}\r\n\r\n").encode())
+        return sock, sock.makefile("rb")
+
+    @staticmethod
+    def next_frame(stream):
+        lines = []
+        while True:
+            line = stream.readline()
+            if not line:
+                raise AssertionError("stream closed")
+            line = line.decode().rstrip("\r\n")
+            if line.startswith("data: "):
+                lines.append(line[6:])
+            elif not line and lines:
+                return json.loads("".join(lines))
+
+    def test_stream_requires_auth_and_sends_reset_then_deltas(self):
+        self.assertEqual(self.call("GET", self.url("/stream"), cookie=False)[0], 401)
+        job = self.running_job()
+        self.store.event(job, "status", "before")
+        sock, stream = self.open_stream()
+        self.addCleanup(sock.close)
+        status = stream.readline()
+        self.assertIn(b"200", status)
+        headers = b""
+        while (line := stream.readline()) not in (b"\r\n", b""):
+            headers += line
+        self.assertIn(b"text/event-stream", headers)
+        first = self.next_frame(stream)
+        self.assertTrue(first["reset"])
+        self.assertEqual(first["events"][-1]["text"], "before")
+        self.assertEqual(first["thread"]["permission"], "allow-all")
+        self.assertEqual(len(first["messages"]), 1)
+        cursor = first["cursor"]
+        self.store.record(job, "tool", "c1", "ls", "in_progress", {"kind": "execute"})
+        self.store.set_draft(job, "partial")
+        delta = self.next_frame(stream)
+        while not delta.get("live"):
+            delta = self.next_frame(stream)
+        self.assertNotIn("reset", delta)
+        self.assertGreater(delta["cursor"], cursor)
+        self.assertEqual(delta["live"]["text"], "partial")
+        self.store.record(job, "tool", "c1", "ls", "completed", {"output": "x"})
+        delta = self.next_frame(stream)
+        [tool] = delta["events"]
+        self.assertEqual((tool["call_id"], tool["status"], tool["data"]["kind"], tool["data"]["output"]),
+                         ("c1", "completed", "execute", "x"))
+        # Polling with ?since returns the same delta; a stale cursor returns nothing new.
+        view = self.call("GET", self.url(f"?since={cursor}"))[1]
+        self.assertEqual([e["call_id"] for e in view["events"]], ["c1"])
+        self.assertEqual(self.call("GET", self.url(f"?since={view['cursor']}"))[1]["events"], [])
+        self.assertEqual(self.call("GET", self.url("?since=nope"))[0], 400)
+
+    def test_stream_resumes_from_cursor_and_exits_on_disconnect_and_shutdown(self):
+        job = self.running_job()
+        self.store.event(job, "status", "old")
+        cursor = self.call("GET", self.url())[1]["cursor"]
+        self.store.event(job, "status", "new")
+        sock, stream = self.open_stream(since=cursor)
+        first = self.next_frame(stream)
+        self.assertEqual([e["text"] for e in first["events"]], ["new"])
+        handlers = lambda: [t for t in threading.enumerate() if t is not self.runner and t.daemon
+                            and t.name.startswith("Thread-") and "process_request" in repr(getattr(t, "_target", ""))]
+        self.assertEqual(len(handlers()), 1)
+        stream.close()
+        sock.close()
+        deadline = time.monotonic() + 5
+        while handlers() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(handlers(), [])
+        sock, stream = self.open_stream()
+        self.next_frame(stream)
+        started = time.monotonic()
+        self.server.shutdown()
+        self.assertEqual(stream.read(), b"")  # the handler ends the stream instead of hanging the shutdown
+        self.assertLess(time.monotonic() - started, 3)
+        sock.close()
+
+    def test_approval_endpoint(self):
+        job = self.running_job()
+        approval = self.store.create_approval(job, "permission", "c1", {
+            "toolCall": {"toolCallId": "c1"}, "options": [{"optionId": "allow_once", "kind": "allow_once"},
+                                                          {"optionId": "reject_once", "kind": "reject_once"}]})
+        self.assertEqual(self.call("GET", self.url())[1]["approvals"][0]["id"], approval["id"])
+        path = self.url(f"/approvals/{approval['id']}")
+        self.assertEqual(self.call("POST", path, {"option_id": "maybe"})[0], 400)
+        status, row, _ = self.call("POST", path, {"option_id": "allow_once"})
+        self.assertEqual((status, row["state"], row["answer"]), (200, "answered", {"option_id": "allow_once"}))
+        self.assertEqual(self.call("POST", path, {"option_id": "allow_once"})[0], 409)
+        self.assertEqual(self.call("GET", self.url())[1]["approvals"], [])
+
+    def test_patch_settings_validation(self):
+        status, thread, _ = self.call("PATCH", self.url(), {"permission": "ask", "mode": "plan", "effort": "high"})
+        self.assertEqual((status, thread["permission"], thread["mode"], thread["effort"]), (200, "ask", "plan", "high"))
+        for body in ({"permission": "sometimes"}, {"mode": "yolo"}, {"effort": "extreme"}, {"model": "bad model!"}):
+            self.assertEqual(self.call("PATCH", self.url(), body)[0], 400, body)
+        self.store.set_snapshot(self.thread, config={"options": [
+            {"id": "model", "options": [{"value": "model-a"}]},
+            {"id": "mode", "options": [{"value": "https://agentclientprotocol.com/protocol/session-modes#agent"}]}]})
+        self.assertEqual(self.call("PATCH", self.url(), {"model": "model-a"})[1]["model"], "model-a")
+        self.assertEqual(self.call("PATCH", self.url(), {"model": "model-b"})[0], 400)
+        self.assertEqual(self.call("PATCH", self.url(), {"mode": "autopilot"})[0], 400)
+        self.assertEqual(self.call("PATCH", self.url(), {"archived": True})[1], {"archived": True})
+
+    def test_commands_classification(self):
+        self.store.set_snapshot(self.thread, commands=[
+            {"name": "compact", "description": "Compact", "hint": "focus"},
+            {"name": "model", "description": "Model"}, {"name": "share", "description": "Share"},
+            {"name": "mystery", "description": "New"}, {"name": "my-skill", "hint": "instructions for the skill"}])
+        result = self.call("GET", self.url("/commands"))[1]
+        commands = {item["name"]: item for item in result["commands"]}
+        self.assertEqual(commands["compact"]["support"], "prompt")
+        self.assertEqual((commands["model"]["support"], commands["model"]["action"]), ("native", "model"))
+        self.assertEqual(commands["share"]["support"], "unsupported")
+        self.assertTrue(commands["share"]["reason"])
+        self.assertEqual(commands["mystery"]["support"], "prompt")
+        self.assertEqual(commands["my-skill"]["source"], "skill")
+        self.assertEqual((commands["stop"]["source"], commands["stop"]["support"]), ("hub", "native"))
+
+    def test_interrupt_queues_a_message_that_survives(self):
+        job = self.running_job("long task", "n1")
+        status, message, _ = self.call("POST", self.url("/interrupt"), {"text": "do this instead", "nonce": "n2"})
+        self.assertEqual(status, 201)
+        jobs = {row["message"]: row for row in self.call("GET", self.url())[1]["jobs"]}
+        self.assertEqual(jobs[job["message"]]["status"], "cancelling")
+        self.assertEqual(jobs[message["id"]]["status"], "queued")
+        self.assertEqual(self.call("POST", self.url("/interrupt"), {"text": "", "nonce": "n3"})[0], 400)
+
+    def test_file_endpoint_containment_types_and_csp(self):
+        (self.project / "data.csv").write_text("a,b\n1,2\n")
+        (self.project / "page.html").write_text("<script>1</script>")
+        (self.project / "secret.py").write_text("x")
+        (self.project / ".env.json").write_text("{}")
+        outside = Path(self.temp.name) / "outside.csv"
+        outside.write_text("secret")
+        (self.project / "link.csv").symlink_to(outside)
+        (self.project / "sub").mkdir()
+        status, body, headers = self.call("GET", self.url("/file?path=data.csv"), raw=True)
+        self.assertEqual((status, body, headers["Content-Type"]), (200, b"a,b\n1,2\n", "text/csv; charset=utf-8"))
+        self.assertIn("sandbox", headers["Content-Security-Policy"])
+        absolute = str(self.project / "page.html").replace("/", "%2F")
+        status, _, headers = self.call("GET", self.url(f"/file?path={absolute}"), raw=True)
+        self.assertEqual((status, headers["Content-Type"]), (200, "text/html; charset=utf-8"))
+        self.assertTrue(headers["Content-Security-Policy"].startswith("sandbox allow-scripts"))
+        self.assertEqual(headers["X-Frame-Options"], "SAMEORIGIN")
+        for path, code in (("sub%2F..%2F..%2Foutside.csv", 403), ("link.csv", 403), ("secret.py", 403),
+                           (".env.json", 403), ("missing.csv", 404), ("", 400),
+                           ("%2Fetc%2Fpasswd", 403), (str(self.store.directory / "x.json").replace("/", "%2F"), 403)):
+            status, body, headers = self.call("GET", self.url(f"/file?path={path}"))
+            self.assertEqual(status, code, path)
+            self.assertTrue(body["error"])
+            self.assertIn("Content-Security-Policy", headers)
+        self.assertEqual(self.call("GET", self.url("/file?path=data.csv"), cookie=False)[0], 401)
+
+    def test_rich_static_and_vendor_routes(self):
+        empty = Path(self.temp.name) / "prior-art"
+        self.server.launcher = type("L", (), {"prior_art_root": empty, "prior_art": empty / "x.html"})()
+        for path in ("/rich.js", "/rich.css"):
+            status, _, _ = self.call("GET", path, raw=True)
+            self.assertIn(status, (200, 404))
+        self.assertEqual(self.call("GET", "/vendor/katex/../../server.py", raw=True)[0], 404)
+        self.assertEqual(self.call("GET", "/vendor/../server.py", raw=True)[0], 404)
+        vendor = Path(__file__).resolve().parent / "static/vendor"
+        sample = next((p for p in vendor.rglob("*.js") if p.parent.parent == vendor), None)
+        if sample:
+            status, _, headers = self.call("GET", "/" + sample.relative_to(vendor.parent.parent).as_posix()
+                                           .removeprefix("static/"), raw=True)
+            self.assertEqual((status, headers["Content-Type"]), (200, "text/javascript; charset=utf-8"))
+
+
 
 if __name__ == "__main__":
     unittest.main()
