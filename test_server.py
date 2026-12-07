@@ -1209,6 +1209,28 @@ class AgentRuntimeHTTPTests(unittest.TestCase):
             self.assertIn("Content-Security-Policy", headers)
         self.assertEqual(self.call("GET", self.url("/file?path=data.csv"), cookie=False)[0], 401)
 
+    def test_file_endpoint_serves_other_registered_project_folders(self):
+        import projects
+        other = Path(self.temp.name) / "sibling-atlas"
+        (other / "results").mkdir(parents=True)
+        (other / "results/segmap.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        (other / ".cache").mkdir()
+        (other / ".cache/hidden.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        (other / "results/run.py").write_text("x")
+        unregistered = Path(self.temp.name) / "unregistered"
+        unregistered.mkdir()
+        (unregistered / "a.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        quoted = lambda path: str(path).replace("/", "%2F")
+        self.assertEqual(self.call("GET", self.url(f"/file?path={quoted(other / 'results/segmap.png')}"))[0], 403)
+        with patch.dict(projects.PROJECTS, {"sibling-test": ("Sibling", other)}):
+            status, body, headers = self.call("GET", self.url(f"/file?path={quoted(other / 'results/segmap.png')}"),
+                                              raw=True)
+            self.assertEqual((status, headers["Content-Type"]), (200, "image/png"))
+            self.assertNotIn("allow-scripts", headers["Content-Security-Policy"])
+            for path in (other / ".cache/hidden.png", other / "results/run.py", unregistered / "a.png",
+                         self.store.directory / "agents.sqlite3"):
+                self.assertEqual(self.call("GET", self.url(f"/file?path={quoted(path)}"))[0], 403, path)
+
     def test_rich_static_and_vendor_routes(self):
         empty = Path(self.temp.name) / "prior-art"
         self.server.launcher = type("L", (), {"prior_art_root": empty, "prior_art": empty / "x.html"})()

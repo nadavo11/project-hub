@@ -15,6 +15,7 @@ import sqlite3
 import time
 import uuid
 
+import projects as hub_projects
 import watches as waiters
 from log import wants_log_reminder
 
@@ -24,6 +25,37 @@ ATTACHMENT_LIMIT = 800000
 MAX_SPAWN_PER_TURN = 5
 MAX_CHILDREN = 20  # per Astra tree, all depths
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\r")
+
+
+def agent_file_roots(cwd, log_assets):
+    """Folders whose files agent replies may show inline (file viewer and validate_components share this).
+
+    The thread's working directory comes first (relative paths resolve against it), then the log assets, every
+    registered project folder (built-in and projects.json badges, since research artifacts often live in a sibling
+    project) and HUB_RICH_ROOTS. All are realpaths; the filesystem root is never a root.
+    """
+    candidates = [cwd, log_assets]
+    candidates += [directory for _name, directory in list(hub_projects.PROJECTS.values())]
+    candidates += [item for item in os.environ.get("HUB_RICH_ROOTS", "").split(os.pathsep) if item.strip()]
+    roots = []
+    for item in candidates:
+        if not item:
+            continue
+        root = Path(os.path.realpath(Path(item).expanduser()))
+        if root != Path(root.anchor) and root not in roots and (not roots or root.is_dir()):
+            roots.append(root)
+    return roots
+
+
+def agent_file_refusal(real, roots, private):
+    """Why `real` (a realpath) may not be shown inline, or None. Hidden parts below the root and the private
+    agent store are always refused."""
+    if real.is_relative_to(private):
+        return "outside"
+    for root in roots:
+        if real.is_relative_to(root) and not any(part.startswith(".") for part in real.relative_to(root).parts):
+            return None
+    return "outside"
 
 BACKENDS = {
     "copilot": "Copilot",
@@ -407,6 +439,8 @@ class AgentStore:
             self._add_columns(db, "jobs", (
                 ("draft", "TEXT NOT NULL DEFAULT ''"), ("draft_at", "REAL"),
                 ("resume", "INTEGER NOT NULL DEFAULT 0")))
+            # Operator actions the agent has not been told about yet (e.g. a wait cancelled from the UI).
+            self._add_columns(db, "watches", (("notice", "TEXT NOT NULL DEFAULT ''"),))
             db.executescript("""
                 CREATE INDEX IF NOT EXISTS events_updated ON events(thread, updated);
                 CREATE INDEX IF NOT EXISTS events_call ON events(job, kind, call_id) WHERE call_id<>'';
@@ -579,10 +613,10 @@ class AgentStore:
                  str(agent or ""), str(status or ""), encoded if merged is not None else "", now),
             ).lastrowid
 
-    def has_event(self, thread_id, kind, text):
+    def has_call(self, thread_id, kind, call_id):
         with self.connect() as db:
-            return db.execute("SELECT 1 FROM events WHERE thread=? AND kind=? AND text=? LIMIT 1",
-                              (thread_id, kind, text.replace(self.key, "[operator key redacted]"))).fetchone() is not None
+            return db.execute("SELECT 1 FROM events WHERE thread=? AND kind=? AND call_id=? LIMIT 1",
+                              (thread_id, kind, call_id)).fetchone() is not None
 
     def set_draft(self, job, text):
         with self.connect() as db:
@@ -1313,6 +1347,9 @@ class AgentStore:
                 return None
             job = dict(job)
             job["token"] = secrets.token_urlsafe(24)
+            notices = db.execute("SELECT id,notice FROM watches WHERE thread=? AND notice<>'' ORDER BY id",
+                                 (job["thread"],)).fetchall()
+            job["notices"] = [{"watch": row["id"], "text": row["notice"]} for row in notices]
             db.execute("UPDATE jobs SET status='running',token=? WHERE id=?", (job["token"], job["id"]))
             label = self.label_for(job)
             self._event(db, job, "status", f"Matched to {label} session " + job["session_id"])
@@ -1558,10 +1595,21 @@ class AgentStore:
                              (watch_id, thread_id)).fetchone()
             if not row:
                 raise ValueError("Active watch not found.")
-            db.execute("UPDATE watches SET state='cancelled',finished=?,outcome='Cancelled by the operator.' WHERE id=?",
-                       (time.time(), watch_id))
-            self._watch_event(db, thread_id, f"Watch #{watch_id} cancelled by the operator. The agent will not be woken by it.")
+            note = json.loads(row["params"]).get("note") or row["kind"]
+            notice = (f"Operator cancelled wait #{watch_id} ({note}) from the hub UI; it will not wake this thread. "
+                      "Do not report it as armed (list_waits shows the current waits).")
+            db.execute("UPDATE watches SET state='cancelled',finished=?,outcome='Cancelled by the operator.',notice=? "
+                       "WHERE id=?", (time.time(), notice[:1000], watch_id))
+            self._watch_event(db, thread_id, f"Watch #{watch_id} ({note}) cancelled by the operator. The agent will not "
+                                             "be woken by it and is told at the start of its next turn.")
         return {"ok": True}
+
+    def ack_notices(self, job):
+        """The notices claimed with `job` were delivered in its prompt; do not repeat them."""
+        ids = [item["watch"] for item in job.get("notices") or []]
+        if ids:
+            with self.connect() as db:
+                db.execute(f"UPDATE watches SET notice='' WHERE id IN ({','.join('?' * len(ids))})", ids)
 
     def check_watches(self, now=None):
         """Evaluate armed watches; wake the owning thread (once) when one fires. Returns wakes queued."""

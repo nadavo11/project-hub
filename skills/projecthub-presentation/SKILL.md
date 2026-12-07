@@ -12,6 +12,22 @@ The source of truth for the schema is `static/rich-schema.json` in the hub repos
 
 Worked examples, one per scenario, are in `references/examples.md`.
 
+## 0. Quick reference: question → default form
+Run `log_search` first (then `log_get` on the best hits) and cite `log#N`. If MCP tools are blocked, use the shell:
+`python3 <hub>/hub_mcp.py call log_search '{"query": "…"}'`; validate a draft with
+`python3 <hub>/hub_mcp.py call validate_components --markdown reply.md` (or `--markdown -` with a heredoc).
+
+| Question | Default reply |
+| --- | --- |
+| Benchmark / results | `metrics` header (headline numbers, `href` → `log#N`/file) + `chart` bar with `reference`, or `table` with `better`, from the real result file; caption n, split, source |
+| Why did it fail | `callout` tone failure/warning (expected → observed → rules out) + real failure `images`/`compare` (`log-asset:` or project paths) + ranked causes labelled hypothesis/measured + `log#N` |
+| What have we achieved / status | `metrics` (counts, best numbers) + `links` to key log entries + one `chart` only if a real trend exists |
+| How does the method work | mermaid flowchart (inputs → stages with shapes → outputs, `:::intervene`) + key equation + `log#N` |
+| Compare methods / runs | `table` with `better`; `compare` images on the same input |
+| Simple factual / general | plain prose, no components |
+
+No data for a visual → say so; never draw invented numbers.
+
 ## 1. Rules for every block
 - A block is a fenced code block. Its info string is the type, and its body is **one strict JSON object**:
   no comments, no trailing commas, no NaN. Prose and blocks can be interleaved freely.

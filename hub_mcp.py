@@ -32,7 +32,7 @@ PROTOCOL_OUT = sys.stdout
 sys.stdout = sys.stderr
 
 import watches as waiters  # noqa: E402
-from agent_chat import AgentStore  # noqa: E402
+from agent_chat import AgentStore, agent_file_refusal, agent_file_roots  # noqa: E402
 from log import LogStore  # noqa: E402
 import projects as hub_projects  # noqa: E402
 
@@ -581,7 +581,8 @@ def list_waits(hub, args):
     lines += ["- " + _describe(r) for r in active]
     if finished:
         lines.append("Recently finished:")
-        lines += [f"- watch #{r['id']} [{r['kind']}] {r['state']} {r.get('finished_at')}: {r.get('outcome', '')}" for r in finished]
+        lines += [f"- watch #{r['id']} [{r['kind']}] {r['state']} {r.get('finished_at')}: {r.get('outcome', '')}"
+                  + (f" (note: {r['note']})" if r["note"] else "") for r in finished]
     if overview["runs"]:
         lines.append("Background runs:")
         lines += [f"- run #{r['id']} PID {r['pid']} {r['state']}: {r['command'][:120]} (log {r['log']})" for r in overview["runs"]]
@@ -691,7 +692,7 @@ def validate_components(hub, args):
     problems = validate(args["markdown"])
     problems = [p for p in problems if p.get("errors")] if isinstance(problems, list) else problems
     file_warnings = _unservable_files(hub, rich_components, args["markdown"])
-    tail = ["", "File warnings (the hub will not show these; use a file inside the project folder or "
+    tail = ["", "File warnings (the hub will not show these; use a file inside a registered project folder or "
                 "`log-asset:<path>`):"] + [f"- {w}" for w in file_warnings] if file_warnings else []
     if not problems:
         return "\n".join(["All rich component blocks are valid."] + tail), \
@@ -706,15 +707,14 @@ FILE_KEYS = {"src", "base", "path", "source"}
 
 
 def _unservable_files(hub, rich_components, markdown):
-    """Files referenced by component blocks that the hub file viewer would refuse (same roots as server.py)."""
+    """Files referenced by component blocks that the hub file viewer would refuse (same rule as server.py)."""
     try:
         with hub.store().connect() as db:
             project = hub.thread_row(db).get("project") or ""
     except ToolError:
         return []  # no thread context (plain CLI): paths cannot be checked
-    roots = [Path(hub.default_cwd(project)), hub.data / "log-assets"]
-    roots += [Path(item) for item in os.environ.get("HUB_RICH_ROOTS", "").split(os.pathsep) if item.strip()]
-    roots = [Path(os.path.realpath(root.expanduser())) for root in roots]
+    roots = agent_file_roots(hub.default_cwd(project), hub.data / "log-assets")
+    private = Path(os.path.realpath(hub.agent_dir))
     found = []
 
     def walk(value):
@@ -741,8 +741,9 @@ def _unservable_files(hub, rich_components, markdown):
             continue
         candidate = Path(ref).expanduser()
         real = Path(os.path.realpath(candidate if candidate.is_absolute() else roots[0] / candidate))
-        if not any(real.is_relative_to(root) for root in roots):
-            warnings.append(f"{ref}: outside this thread's project folder and the log assets")
+        if agent_file_refusal(real, roots, private):
+            warnings.append(f"{ref}: outside this thread's project folder, the registered project folders and the "
+                            "log assets (or a hidden path)")
         elif not real.exists():
             warnings.append(f"{ref}: file not found")
     return warnings
@@ -894,7 +895,8 @@ TOOLS = [
      "description": "Validate the rich component fenced blocks (chart, table, metrics, images, compare, overlay, "
                     "sources, links, artifact, mermaid ...) in a markdown reply draft against the hub schema before "
                     "sending it. Returns per-block errors, and warns about referenced files the hub cannot show "
-                    "(outside the thread's project folder and log assets, or missing). See the projecthub-presentation skill for the schemas.",
+                    "(outside the thread's project folder, the registered project folders and the log assets, hidden, or "
+                    "missing). See the projecthub-presentation skill for the schemas.",
      "inputSchema": _obj({"markdown": _s("The reply markdown (or just the blocks) to check.", maxLength=200000)},
                          ["markdown"])},
 ]
@@ -1060,16 +1062,36 @@ def cli(argv):
             first = re.split(r"(?<!e\.g)(?<!i\.e)\.\s", tool["description"], maxsplit=1)[0].rstrip(".")
             out.write(f"{tool['name']}: {first}.\n")
         return 0
+    usage = "usage: hub_mcp.py tools | hub_mcp.py call <tool> ['<json arguments>'] [--markdown FILE|-] [--json]\n"
     if argv[0] != "call" or len(argv) < 2:
-        sys.stderr.write("usage: hub_mcp.py tools | hub_mcp.py call <tool> ['<json arguments>'] [--json]\n")
+        sys.stderr.write(usage)
         return 2
     as_json = "--json" in argv
     rest = [a for a in argv[1:] if a != "--json"]
+    markdown = None
+    if "--markdown" in rest:
+        # `--markdown -` (stdin, e.g. a heredoc) or a file: the reply draft for validate_components, no JSON quoting.
+        index = rest.index("--markdown")
+        if index + 1 >= len(rest):
+            sys.stderr.write(usage)
+            return 2
+        source = rest[index + 1]
+        del rest[index:index + 2]
+        try:
+            markdown = sys.stdin.read() if source == "-" else Path(source).expanduser().read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            sys.stderr.write(f"hub_mcp: cannot read the markdown: {error}\n")
+            return 2
     try:
         arguments = json.loads(rest[1]) if len(rest) > 1 else {}
     except json.JSONDecodeError as error:
         sys.stderr.write(f"hub_mcp: arguments must be one JSON object: {error}\n")
         return 2
+    if markdown is not None:
+        if not isinstance(arguments, dict):
+            sys.stderr.write("hub_mcp: arguments must be one JSON object\n")
+            return 2
+        arguments["markdown"] = markdown
     try:
         result = Server(Hub()).call({"name": rest[0], "arguments": arguments})
     except RpcError as error:

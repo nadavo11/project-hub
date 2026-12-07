@@ -190,6 +190,16 @@ class HubMcpTests(unittest.TestCase):
         self.assertEqual(json.loads(done.stdout)["registered"][0]["kind"], "timer")
         self.assertEqual([w["thread"] for w in self.watches()], [self.thread["id"]])
 
+    def test_cli_validate_components_reads_the_draft_from_stdin(self):
+        draft = 'Result:\n\n```metrics\n{"items": [{"label": "AUC", "value": 0.9}], "bogus": 1}\n```\n'
+        run = subprocess.run([sys.executable, str(ROOT / "hub_mcp.py"), "call", "validate_components",
+                              "--markdown", "-", "--json"], input=draft, capture_output=True, text=True,
+                             timeout=30, env=self.env)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        report = json.loads(run.stdout)
+        self.assertFalse(report["ok"])
+        self.assertIn("bogus", json.dumps(report))
+
     def test_timer_wakeup_fires_through_the_coordinator_wake_path(self):
         job = self.start_turn()
         result = self.mcp.call("schedule_wakeup", seconds=30, note="check training curve")
@@ -233,6 +243,11 @@ class HubMcpTests(unittest.TestCase):
         self.assertFalse(cancelled["isError"])
         self.assertEqual(self.watches()[0]["state"], "cancelled")
         self.assertTrue(self.mcp.call("cancel_wait", id=timer["id"])["isError"])
+        port = kinds[2]["registered"][0]["id"]
+        self.store.cancel_watch(self.thread["id"], port)
+        text = self.mcp.call("list_waits")["content"][0]["text"]
+        self.assertIn(f"watch #{port} [port] cancelled", text)
+        self.assertIn("Cancelled by the operator.", text)
         with log.open("a") as stream:
             stream.write("epoch 3 done\n")
         self.assertEqual(self.store.check_watches(), 1)  # the log watch fires; the turn is still running
@@ -320,6 +335,25 @@ class HubMcpTests(unittest.TestCase):
         clean = self.mcp.call("validate_components", markdown="```overlay\n" + json.dumps(
             {"base": "mask.png", "layers": [{"src": "log-asset:run1/curve.png", "label": "Asset"}]}) + "\n```")
         self.assertEqual(clean["structuredContent"]["file_warnings"], [])
+
+    def test_validate_components_accepts_files_in_other_registered_projects(self):
+        if not (ROOT / "rich_components.py").exists():
+            self.skipTest("rich_components.py is not present")
+        sibling = Path(self.temp.name) / "sibling-atlas"
+        (sibling / ".private").mkdir(parents=True)
+        (sibling / "segmap.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        (sibling / ".private/hidden.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        (self.data / "projects.json").write_text(json.dumps(
+            [{"id": "sibling-test", "name": "Sibling test", "directory": str(sibling)}]))
+        mcp = McpProcess(self.env)
+        self.addCleanup(mcp.close)
+        mcp.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}})
+        spec = {"base": str(sibling / "segmap.png"),
+                "layers": [{"src": str(sibling / ".private/hidden.png"), "label": "Hidden"}]}
+        result = mcp.call("validate_components", markdown="```overlay\n" + json.dumps(spec) + "\n```")
+        warnings = result["structuredContent"]["file_warnings"]
+        self.assertEqual(len(warnings), 1, warnings)
+        self.assertIn("hidden.png", warnings[0])
 
 
 if __name__ == "__main__":

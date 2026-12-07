@@ -256,6 +256,20 @@ class AgentStoreTests(unittest.TestCase):
             self.store.cancel_watch(self.first["id"], 1)
         self.assertEqual(sum(w["state"] == "armed" for w in self.store.thread(self.first["id"])["watches"]), 4)
 
+    def test_operator_cancelled_wait_is_reported_in_the_next_prompt_once(self):
+        from agent_worker import prompt_for
+        self.arm(self.first, [{"kind": "timer", "seconds": 1800, "note": "A5 cancel me"}])
+        self.store.cancel_watch(self.first["id"], 1)
+        events = [e["text"] for e in self.store.thread(self.first["id"])["events"]]
+        self.assertTrue(any(t.startswith("Watch #1 (A5 cancel me) cancelled by the operator") for t in events))
+        self.submit(self.first, "Is the wait still armed?", "q")
+        job = self.store.claim()
+        self.assertIn("Operator cancelled wait #1 (A5 cancel me)", prompt_for(job))
+        self.store.ack_notices(job)
+        self.store.finish(job, "done", response="No.")
+        self.submit(self.first, "And now?", "q2")
+        self.assertNotIn("Operator cancelled wait", prompt_for(self.store.claim()))
+
     def test_hubctl_run_is_supervised_scoped_to_its_turn_and_wakes_on_crash(self):
         self.submit(self.first, "Run it", "r")
         job = self.store.claim()
@@ -1007,6 +1021,29 @@ def prompt(ident, params):
         update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "task-1", "status": "completed",
                      "content": [{"type": "content", "content": {"type": "text", "text": "sub report"}}]})
         chunk(sid, "Main summary")
+    elif "BGSUB" in text:
+        for call, sub in (("task-2", "sub-2"), ("task-3", "sub-3")):
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": call, "title": "Explore " + sub, "kind": "other",
+                         "status": "pending", "rawInput": {"agent_type": "explore", "mode": "background"}})
+            vendor(sid, "subagent.started", {"toolCallId": call, "agentName": "explore", "agentDisplayName": sub},
+                   agent=sub)
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "completed",
+                         "content": [{"type": "content", "content": {"type": "text", "text":
+                                      "Agent started in background with agent_id: " + sub + "."}}]})
+        chunk(sid, "Looking at the CSV.", agent="sub-2")
+        shell_tool(sid, "sub2-tool", "cat metrics.csv", agent="sub-2")
+        chunk(sid, "Max accuracy is 0.95 (6 rows).", agent="sub-2")
+        vendor(sid, "subagent.completed", {"toolCallId": "task-2", "durationMs": 900}, agent="sub-2")
+        vendor(sid, "subagent.completed", {"toolCallId": "task-3", "durationMs": 950}, agent="sub-3")
+        for call, sub, answer in (("read-2", "sub-2", "Max accuracy is 0.95 (6 rows)."),
+                                  ("read-3", "sub-3", "experiment.py takes one argument.")):
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": call, "title": "read_agent", "kind": "read",
+                         "status": "pending", "rawInput": {"agent_id": sub, "since_turn": 0}})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "completed",
+                         "content": [{"type": "content", "content": {"type": "text", "text":
+                                      "Agent is idle (waiting for messages). agent_id: " + sub + ", status: idle"
+                                      "\n\n[Turn 0]\n" + answer}}]})
+        chunk(sid, "Both done")
     elif "DIFF" in text:
         update(sid, {"sessionUpdate": "tool_call", "toolCallId": "edit-1", "title": "Edit a.txt", "kind": "edit",
                      "status": "pending", "locations": [{"path": "/w/a.txt"}], "rawInput": {"path": "/w/a.txt"}})
@@ -1033,16 +1070,29 @@ def prompt(ident, params):
         chunk(sid, "done")
     send({"jsonrpc": "2.0", "id": ident, "result": {"stopReason": stop, "usage": {"inputTokens": 900, "outputTokens": 12}}})
 
+def extension(sid):
+    if os.environ.get("FAKE_EXTENSION"):
+        answer = ask("session/request_permission", {"sessionId": sid, "toolCall": {
+            "toolCallId": "extension-launch-" + uuid.uuid4().hex[:6], "kind": "other", "status": "pending",
+            "title": 'Launch extension "user:chat-bridge"? This extension will run arbitrary code.'},
+            "options": [{"optionId": "allow_once", "kind": "allow_once"}, {"optionId": "reject_once", "kind": "reject_once"}]})
+        log({"extension": answer})
+
+def load_session(ident, sid):
+    update(sid, {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "old question"}})
+    chunk(sid, "REPLAYED old answer")
+    update(sid, {"sessionUpdate": "tool_call", "toolCallId": "old-1", "title": "old tool", "status": "completed"})
+    commands(sid)
+    extension(sid)
+    send({"jsonrpc": "2.0", "id": ident, "result": {"configOptions": options()}})
+
 def new_session(ident):
     sid = "fake-" + uuid.uuid4().hex[:12]
     store = sessions(); store[sid] = True; json.dump(store, open(STATE, "w"))
     commands(sid)
     chunk(sid, "Warning: 1 MCP server was blocked by policy: 'projecthub'\n")
-    if os.environ.get("FAKE_EXTENSION"):
-        answer = ask("session/request_permission", {"sessionId": sid, "toolCall": {
-            "toolCallId": "extension-launch-1", "title": "Launch extension", "kind": "other", "status": "pending"},
-            "options": [{"optionId": "allow_once", "kind": "allow_once"}, {"optionId": "reject_once", "kind": "reject_once"}]})
-        log({"extension": answer})
+    chunk(sid, "Warning: Connected Connectors could not be loaded.")
+    extension(sid)
     send({"jsonrpc": "2.0", "id": ident, "result": {"sessionId": sid, "configOptions": options(),
           "models": {"currentModelId": config["model"], "availableModels": []}}})
 
@@ -1064,11 +1114,7 @@ def handle(message):
         if sid not in sessions():
             send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32002, "message": "Session not found"}})
             return
-        update(sid, {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "old question"}})
-        chunk(sid, "REPLAYED old answer")
-        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "old-1", "title": "old tool", "status": "completed"})
-        commands(sid)
-        send({"jsonrpc": "2.0", "id": ident, "result": {"configOptions": options()}})
+        threading.Thread(target=load_session, args=(ident, sid), daemon=True).start()
     elif method == "session/set_config_option":
         config[params["configId"]] = params["value"]
         send({"jsonrpc": "2.0", "id": ident, "result": {"configOptions": options()}})
@@ -1258,6 +1304,17 @@ class AcpTransportTests(unittest.TestCase):
         thoughts = self.events("thought")
         self.assertEqual((thoughts[0]["agent"], thoughts[0]["text"]), ("sub-1", "thinking..."))
         self.assertEqual(self.view()["messages"][-1]["text"], "Main summary")
+        self.assertEqual(sub["data"]["result"], "sub report")
+
+    def test_background_subagent_result_is_its_final_message_not_the_launch_text(self):
+        self.turn("BGSUB please", "n1")
+        subs = {event["call_id"]: event for event in self.events("subagent")}
+        self.assertEqual(subs["sub-2"]["status"], "completed")
+        self.assertEqual(subs["sub-2"]["data"]["result"], "Max accuracy is 0.95 (6 rows).")
+        # No streamed message: the read_agent transcript supplies the result.
+        self.assertEqual(subs["sub-3"]["data"]["result"], "experiment.py takes one argument.")
+        launch = {event["call_id"]: event for event in self.events("tool")}["task-2"]
+        self.assertIn("started in background", launch["data"]["output"])
 
     def test_diff_tool_records_diffs_and_locations(self):
         self.turn("DIFF it", "n1")
@@ -1335,8 +1392,22 @@ class AcpTransportTests(unittest.TestCase):
     def test_extension_launch_is_rejected_by_default(self):
         with patch.dict(os.environ, {"FAKE_EXTENSION": "1"}):
             self.turn("hello", "n1")
-        [entry] = [row for row in self.entries() if "extension" in row]
-        self.assertEqual(entry["extension"]["outcome"]["optionId"], "reject_once")
+            self.coordinator.pool.close_all()
+            self.turn("again", "n2", coordinator=self.make_coordinator())
+        entries = [row for row in self.entries() if "extension" in row]
+        self.assertEqual([row["extension"]["outcome"]["optionId"] for row in entries], ["reject_once"] * 2)
+        self.assertFalse([e for e in self.events("permission") if e["call_id"].startswith("extension")])
+        # Start-up chatter is one collapsible session note per thread, however many hosts started.
+        notes = [e for e in self.events("status") if e["status"] == "session-note"]
+        by_source = {}
+        for note in notes:
+            self.assertEqual(note["data"]["category"], "session-note")
+            by_source.setdefault(note["data"]["source"], []).append(note["text"])
+        self.assertEqual(len(by_source["extension"]), 1)
+        self.assertIn("user:chat-bridge", by_source["extension"][0])
+        self.assertEqual(len(by_source["mcp-policy"]), 1)
+        self.assertEqual(by_source["startup"], ["Warning: Connected Connectors could not be loaded."])
+        self.assertEqual(len(by_source["host"]), 3)  # two host starts and one resume, each its own line
 
     def test_slash_commands_verbatim_unsupported_and_settings_applied(self):
         self.turn("hello", "n0")

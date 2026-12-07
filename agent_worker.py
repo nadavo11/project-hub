@@ -5,6 +5,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 import argparse
 import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -62,6 +63,15 @@ def presentation():
     return f"\n{text[:20000]}\n" if text else ""
 
 
+def notices_block(job):
+    """Operator actions since the agent's last turn (e.g. a wait cancelled from the UI)."""
+    notices = [item["text"] for item in job.get("notices") or [] if item.get("text")]
+    if not notices:
+        return ""
+    return "\nHUB NOTICES (operator actions since your last turn; they override what you said before)\n" + \
+        "".join(f"- {text}\n" for text in notices)
+
+
 def prompt_for(job, backend=None):
     context = project_context(job.get("project", ""))
     if context and context in job["text"]:
@@ -101,7 +111,7 @@ Max 5 per call, 10 active and 20 wake-ups per thread.
 {log_guide(DATA / "log-assets", DATA / "log.json")}
 If input is needed, ask in your final response and stop; the operator can reply here.
 If a previous turn was interrupted, inspect the current state before repeating side effects.
-{presentation()}
+{presentation()}{notices_block(job)}
 Authenticated operator request (thread title is context, not a separate instruction):
 Title: {job['title']}
 {context}{job['text']}
@@ -143,6 +153,7 @@ CONTENT_UPDATES = {"agent_message_chunk", "agent_thought_chunk", "tool_call", "t
 MODE_URL = "https://agentclientprotocol.com/protocol/session-modes#"
 OUTPUT_LIMIT = 16000
 DIFF_LIMIT = 64000
+SUBAGENT_RESULT_LIMIT = 8000
 STOP_NOTE = "Stopped. Review activity before continuing; prior changes are not undone."
 
 
@@ -410,13 +421,12 @@ class AcpHost:
             if not line or line in self.warned:
                 continue
             self.warned.add(line)
-            kind = "session.warning"
             if "blocked by policy" in line and "'projecthub'" in line:
-                kind, line = "status", (
+                session_note(turn, line, "mcp-policy", "info", (
                     "Hub MCP tools are blocked by the organization's Copilot policy (" + line.removeprefix("Warning: ")
-                    + "). The agent uses `python3 " + str(ROOT / "hub_mcp.py") + " call <tool> '<json>'` from its shell instead.")
-            if not turn.store.has_event(self.thread, kind, line):
-                turn.store.event(turn.job, kind, line)
+                    + "). The agent uses `python3 " + str(ROOT / "hub_mcp.py") + " call <tool> '<json>'` from its shell instead."))
+            else:
+                session_note(turn, line, "startup", "warning" if line.startswith(("Warning", "Error")) else "info", line)
 
     # -- incoming ----------------------------------------------------------------------------------------
     def on_notification(self, method, params):
@@ -475,6 +485,17 @@ class AcpHost:
         raise ACPError(f"{method} is not supported by Project Hub.", METHOD_NOT_FOUND)
 
 
+def session_note(turn, key, source, level, text):
+    """Copilot start-up chatter (policy-blocked MCP server, connector warnings, rejected extensions) repeats on every
+    host start. Record each distinct note once per thread as a collapsible `status` event:
+    status='session-note', data={category:'session-note', source, level}."""
+    call_id = "session-note:" + hashlib.sha1(f"{source}:{key}".encode()).hexdigest()[:16]
+    if turn.store.has_call(turn.job["thread"], "status", call_id):
+        return
+    turn.store.record(turn.job, "status", call_id, text=text[:2000], status="session-note",
+                      data={"category": "session-note", "source": source, "level": level})
+
+
 class AcpTurn:
     """Records one prompt turn of an ACP host into the store."""
 
@@ -492,6 +513,8 @@ class AcpTurn:
         self.streams = {}  # (kind, agent) -> {"n", "text", "dirty"} for thoughts and subagent messages
         self.spawned = {}  # subagent id -> spawning toolCallId
         self.subagents = {}
+        self.sub_replies = {}  # subagent id -> its latest finished message (its result once it completes)
+        self.sub_results = set()
         self.compactions = 0
         self.cancelled = threading.Event()
 
@@ -544,6 +567,8 @@ class AcpTurn:
                           parent=self.spawned.get(agent, "") if agent else "")
         entry["dirty"] = False
         if done:
+            if kind == "assistant" and agent:
+                self.sub_replies[agent] = entry["text"].strip()
             entry.update(n=entry["n"] + 1, text="")
 
     def close_text(self, agent):
@@ -619,6 +644,20 @@ class AcpTurn:
         agent = info["agent"] or agent
         self.store.record(self.job, "tool", call_id, text=data.get("title") or None, status=status, data=data,
                           agent=agent, parent=self.spawned.get(agent, "") if agent else "")
+        if isinstance(update.get("rawInput"), dict) and update["rawInput"].get("agent_id"):
+            info["reads"] = str(update["rawInput"]["agent_id"])
+        if status == "completed" and info.get("reads") in self.subagents and data.get("output"):
+            self._read_agent_result(info["reads"], data["output"])
+
+    def _read_agent_result(self, agent, output):
+        """Fallback when a subagent's final message was not streamed: read_agent output ends with its turns."""
+        if agent in self.sub_results or not re.match(r"Agent is (idle|completed|done)", output):
+            return
+        parts = re.split(r"\n\[Turn \d+\]\n", output)
+        if len(parts) > 1 and parts[-1].strip():
+            self.sub_results.add(agent)
+            self.store.record(self.job, "subagent", agent, agent=agent,
+                              data={"result": _clip(parts[-1].strip(), SUBAGENT_RESULT_LIMIT)})
 
     def close_tools(self, reason):
         """Tool calls still open when the turn is stopped did not complete."""
@@ -666,6 +705,11 @@ class AcpTurn:
                         summary[key] = data[source]
                 if data.get("error"):
                     summary["error"] = _clip(data["error"], 2000)
+                # The spawning task tool only says "Agent started in background"; the subagent's own last
+                # message is what it returned to the main agent.
+                if self.sub_replies.get(agent):
+                    summary["result"] = _clip(self.sub_replies[agent], SUBAGENT_RESULT_LIMIT)
+                    self.sub_results.add(agent)
                 self.store.record(self.job, "subagent", agent, agent=agent, data=summary,
                                   status="completed" if kind == "subagent.completed" else "failed")
             elif kind == "session.compaction_start":
@@ -737,8 +781,14 @@ class AcpTurn:
         if self.cancelled.is_set():
             return settle(None, "cancel", "cancelled")
         if extension and os.environ.get("HUB_ACP_EXTENSIONS", "deny") != "allow":
-            # User CLI extensions (e.g. chat bridges) must not start once per hub host.
-            return settle(pick("reject_once", "reject_always"), "policy", "rejected")
+            # User CLI extensions (e.g. chat bridges) must not start once per hub host. Copilot asks on every host
+            # start, so this is a once-per-thread session note rather than a permission card.
+            name = re.search(r'extension "([^"]+)"', title)
+            name = name.group(1) if name else title[:120]
+            session_note(self, name, "extension", "info",
+                         f"Copilot extension {name} was not started in hub threads (HUB_ACP_EXTENSIONS=deny).")
+            option = pick("reject_once", "reject_always")
+            return {"outcome": {"outcome": "selected", "optionId": option}} if option else {"outcome": {"outcome": "cancelled"}}
         if self.store.settings(self.job["thread"])["permission"] != "ask":
             return settle(pick("allow_once", "allow_always") or options[0]["optionId"], "policy", "approved")
         approval = self.store.create_approval(self.job, "permission", call_id, {
@@ -945,7 +995,9 @@ class Coordinator:
                 if support.get("support") == "unsupported":
                     raise UnsupportedCommand(f"/{name} is not available in hub threads: {support.get('reason')}")
                 return text, name
-        return prompt_for(job, backend="copilot"), None
+        text = prompt_for(job, backend="copilot")
+        self.store.ack_notices(job)
+        return text, None
 
     def run_job(self, job):
         backend, executable = self.executable_for(job)
@@ -964,12 +1016,15 @@ class Coordinator:
             turn = AcpTurn(self, host, job)
             host.turn = turn
             self.store.set_job_token(job, host.token)
+            note = {"category": "session-note", "source": "host", "level": "info"}
             if fresh:
-                self.store.event(job, "status", f"Copilot agent host started (ACP, PID {host.pid}). "
-                                 "Full user permissions per the thread's permission policy; actions are reported below.")
+                self.store.record(job, "status", f"host:{host.pid}", status="session-note", data=note, text=(
+                    f"Copilot agent host started (ACP, PID {host.pid}). "
+                    "Full user permissions per the thread's permission policy; actions are reported below."))
             opened = host.open(job, self.mcp_for(job), self.pool.timeout)
             if opened == "loaded":
-                self.store.event(job, "status", f"Resumed Copilot session {host.session_id}.")
+                self.store.record(job, "status", f"resumed:{host.pid}", status="session-note", data=note,
+                                  text=f"Resumed Copilot session {host.session_id}.")
             host.apply(turn, self.store.settings(job["thread"]))
             try:
                 text, command = self.acp_prompt(job, host)
@@ -1164,6 +1219,7 @@ class Coordinator:
                 request = Path(directory) / "request.txt"
                 request.write_text(prompt_for(job, backend=backend))
                 request.chmod(0o600)
+                self.store.ack_notices(job)
                 command = self.build_command(backend, executable, job, request)
                 if self.stopping.is_set() or self.store.cancelled(job["id"]):
                     self.store.finish(job, "cancelled", error="Stopped before starting.")

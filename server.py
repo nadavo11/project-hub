@@ -23,7 +23,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, unquote, urlsplit
 from urllib.request import ProxyHandler, build_opener
 
-from agent_chat import AgentConflict, AgentStore
+from agent_chat import AgentConflict, AgentStore, agent_file_refusal, agent_file_roots
 from projects import add_project, check_project, load_custom, project_context, project_directory, registry
 from issues import IssueConflict, IssueStore, issue_request, parse_ai_report
 from log import PROTOCOL, LogConflict, LogStore
@@ -1637,12 +1637,12 @@ class Handler(BaseHTTPRequestHandler):
             thread = store._thread(db, thread_id)
         project = thread["project"] if "project" in thread.keys() else ""
         cwd = project_directory(project or "") or os.environ.get("HUB_AGENT_CWD") or str(Path.home())
-        roots = [Path(cwd), self.server.log.assets if hasattr(self.server.log, "assets") else None]
-        roots += [Path(item) for item in os.environ.get("HUB_RICH_ROOTS", "").split(os.pathsep) if item.strip()]
-        return [Path(os.path.realpath(root)) for root in roots if root]
+        assets = self.server.log.assets if hasattr(self.server.log, "assets") else None
+        return agent_file_roots(cwd, assets)
 
     def _agent_file(self, store, thread_id, requested):
-        """Serve a file an agent referenced, inside the thread's working directory (or a configured root) only."""
+        """Serve a file an agent referenced: inside the thread's folder, the log assets, a registered project
+        folder or a configured root only (see agent_chat.agent_file_roots)."""
         csp = {"Content-Security-Policy": INERT_CSP}
         if not requested or "\x00" in requested or len(requested) > 4096:
             self._send(400, {"error": "Give the file path."}, headers=csp)
@@ -1651,11 +1651,8 @@ class Handler(BaseHTTPRequestHandler):
         candidate = Path(requested).expanduser()
         candidate = candidate if candidate.is_absolute() else roots[0] / candidate
         real = Path(os.path.realpath(candidate))
-        root = next((root for root in roots if real.is_relative_to(root)), None)
-        hidden = root is not None and any(part.startswith(".") for part in real.relative_to(root).parts)
-        private = real.is_relative_to(Path(os.path.realpath(store.directory)))
-        if root is None or hidden or private:
-            self._send(403, {"error": "That file is outside this thread's project folder."}, headers=csp)
+        if agent_file_refusal(real, roots, Path(os.path.realpath(store.directory))):
+            self._send(403, {"error": "That file is outside the hub's project folders and log assets."}, headers=csp)
             return
         content_type = FILE_TYPES.get(real.suffix.lower())
         if content_type is None:

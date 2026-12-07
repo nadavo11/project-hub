@@ -105,7 +105,7 @@ Hub tools:
 - `hub_mcp.py` is also offered to Copilot through ACP `mcpServers`. Copilot organisation policy currently blocks MCP servers that are not in its registry. The hub records that once as a status line, and agents use the shell form described in `agent_presentation.md`.
 
 The thread file viewer (`GET /api/agents/threads/<id>/file?path=`):
-- Serves only files whose real path is inside the thread's project folder (`HUB_AGENT_CWD` or the home folder when the thread has no project), the log assets, or `HUB_RICH_ROOTS`.
+- Serves only files whose real path is inside the thread's project folder (`HUB_AGENT_CWD` or the home folder when the thread has no project), the log assets, the folder of any registered project (built-in and `projects.json` badges, because research artifacts often live in a sibling project), or `HUB_RICH_ROOTS`. `validate_components` checks file references against the same roots (`agent_chat.agent_file_roots`).
 - Rejects hidden path components, hub storage, files over 25 MB, and any type other than csv, tsv, json, txt, md, html, svg and common image formats.
 - Every response has a CSP. HTML and SVG are sandboxed (`sandbox allow-scripts`).
 

@@ -15,6 +15,7 @@ python3 hub_mcp.py                              # MCP server on stdin/stdout
 python3 hub_mcp.py tools                        # list tools (one line each)
 python3 hub_mcp.py call <tool> '<json args>'    # run one tool; prints the text result
 python3 hub_mcp.py call <tool> '<json args>' --json   # prints structuredContent as JSON
+python3 hub_mcp.py call validate_components --markdown reply.md   # or `--markdown -` (stdin): sets the markdown argument
 ```
 The CLI exit status is 0 on success, 1 when the tool returned an error, and 2 for usage errors.
 
