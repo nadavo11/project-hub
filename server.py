@@ -31,7 +31,7 @@ from log import PROTOCOL, LogConflict, LogStore
 ROOT = Path(__file__).resolve().parent
 HOME = Path.home()
 PRIOR_ART_ROOT = HOME / "Documents/prior-art"
-COLOR_REPORT = ROOT / "data/color-pursuit-public"
+COLOR_REPORT = Path(os.environ.get("HUB_DATA_DIR") or ROOT / "data") / "color-pursuit-public"
 PRIOR_ART = PRIOR_ART_ROOT / "visual-localization-review.html"
 LOCALIZATION = HOME / "localization-models"
 SAMPLE4GEO = HOME / "sample4geo-atlas"
@@ -1035,7 +1035,7 @@ class HubServer(ThreadingHTTPServer):
     def __init__(self, address, launcher, workspace=None):
         super().__init__(address, Handler)
         self.launcher = launcher
-        workspace_path = workspace.path if workspace else ROOT / "data/workspace.json"
+        workspace_path = workspace.path if workspace else Path(os.environ.get("HUB_DATA_DIR") or ROOT / "data") / "workspace.json"
         load_custom(workspace_path.parent / "projects.json")
         self.workspace = workspace or Workspace(workspace_path)
         self.agents = AgentStore(self.workspace.path.parent / "agents")

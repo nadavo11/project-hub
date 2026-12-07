@@ -30,6 +30,7 @@ from projects import project_context, project_directory
 
 
 ROOT = Path(__file__).resolve().parent
+DATA = Path(os.environ.get("HUB_DATA_DIR") or ROOT / "data")
 LOG = logging.getLogger("hub-agents")
 
 
@@ -81,7 +82,7 @@ Alternatively, end your final reply with a fenced block (same watch kinds as JSO
 Kinds: timer(seconds), exit(pid, optional status_file holding the exit code), file(path), log(path, contains),
 stall(path, seconds), port(port). Optional: note, max_seconds (default 6 h, max 24 h).
 Max 5 per call, 10 active and 20 wake-ups per thread.
-{log_guide(ROOT / "data/log-assets", ROOT / "data/log.json")}
+{log_guide(DATA / "log-assets", DATA / "log.json")}
 If input is needed, ask in your final response and stop; the operator can reply here.
 If a previous turn was interrupted, inspect the current state before repeating side effects.
 
@@ -538,7 +539,7 @@ def main(argv=None):
                     print(f"      note:   {item['error']}")
         return 0
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    store = AgentStore(ROOT / "data/agents", backend=args.backend)
+    store = AgentStore(DATA / "agents", backend=args.backend)
     workers = int(os.environ.get("HUB_AGENT_WORKERS", "3"))
     if not 1 <= workers <= 16:
         raise ValueError("HUB_AGENT_WORKERS must be between 1 and 16.")
