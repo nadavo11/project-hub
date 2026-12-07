@@ -1,0 +1,56 @@
+{
+  "items": {
+    "sequence": [
+      "feasible but missing",
+      "Public map exports are mosaics. Raw FDOT flight strips, original archive scans and timestamps were not accessible."
+    ],
+    "intrinsics": [
+      "unavailable",
+      "No frame calibration in orthophoto exports."
+    ],
+    "poses": [
+      "unavailable",
+      "A map affine is not a camera pose."
+    ],
+    "geometry": [
+      "unavailable",
+      "No local native depth, DSM, point cloud or mesh. Flight ground quadrilaterals are not 3D geometry."
+    ],
+    "groundTruth": [
+      "unavailable",
+      "No independently surveyed control, camera reference or validated point correspondence in this import."
+    ],
+    "preMap": [
+      "officially available",
+      "Three georeferenced historical epochs, 1968 Lee County/FDEP scanned film and 2017/2020 FDOT orthophotos."
+    ],
+    "postMap": [
+      "externally sourced",
+      "No post-Ian FDOT acquisition installed. The overlapping, browse-eligible NOAA record owns the paired post image on this grid."
+    ],
+    "damage": [
+      "unavailable",
+      "No damage labels; visible change is not ground truth. Related CRASAR surveys carry their own annotations."
+    ],
+    "georef": [
+      "officially available",
+      "Both footprints have 0.25 m north-up UTM 17N grids, WGS84 degree bounds and measured valid overlap with the parent UAS survey. Output spacing is not accuracy."
+    ],
+    "movingDrone": [
+      "unavailable",
+      "Ortho/scan mosaics only. No moving camera sequence or independent trajectory."
+    ]
+  },
+  "sources": [
+    "https://www.fdot.gov/gis/aerialmain.shtm",
+    "https://aplus.fdot.gov/",
+    "https://www.fdot.gov/gis/aerialproducts.shtm",
+    "https://www.arcgis.com/home/item.html?id=6cb06ac88ad549e89061572ec7556173",
+    "https://www.arcgis.com/home/item.html?id=6a8d6fe45fc94a308b4ae199ee81d9d6",
+    "https://www.arcgis.com/home/item.html?id=0b1f0a12f1ae4ec2ae5a4f0900043dfd",
+    "https://ca.dep.state.fl.us/image/rest/services/WMD_Historic_Imagery/SFD_1968_Lee_County/ImageServer",
+    "https://ca.dep.state.fl.us/image/rest/services/FDOT_Yearly_Aerials/Aerial_Imagery_2017/ImageServer",
+    "https://ca.dep.state.fl.us/image/rest/services/FDOT_Yearly_Aerials/Aerial_Imagery_2020/ImageServer"
+  ],
+  "blocker": "APLUS returned HTTP 403; no FDOT historic film originals retrieved. FDEP's separately credited 1968 mosaic serves georeferenced scans, not native photo downloads (download operation unsupported). Lee County 2021 Pictometry redistribution is explicitly forbidden; not imported."
+}

@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from agent_chat import AgentConflict, AgentStore
+from agent_chat import AgentConflict, AgentStore, detect_backend, fetch_models, normalize_backend
 from agent_worker import Coordinator
 from server import HubServer, Workspace
 
@@ -55,6 +55,39 @@ class AgentStoreTests(unittest.TestCase):
         self.assertIn(project_context("sample4geo"), prompt_for(job))
         self.assertEqual(project_directory("nope"), None)
         self.assertEqual(project_context(""), "")
+
+    def test_prompts_require_research_log_entries(self):
+        from agent_worker import prompt_for
+        from issues import issue_request
+        thread = self.store.create_thread(1, {"title": "Paired"}, "sample4geo")
+        self.store.submit(thread["id"], {"text": "Go", "nonce": "l1"})
+        job = next(job for job in iter(self.store.claim, None) if job["thread"] == thread["id"])
+        prompt = prompt_for(job)
+        for text in ("RESEARCH LOG", "```log-json", "parents", "LOG: none", "RESEARCH_LOG_PROTOCOL.md"):
+            self.assertIn(text, prompt)
+        template = issue_request({"number": 4, "body": "words", "project": ""})
+        self.assertIn("log-json", template)
+        self.assertIn("LOG: none", template)
+
+    def test_project_reply_without_log_entry_gets_a_reminder(self):
+        from agent_chat import LOG_REMINDER
+        replies = {
+            "Built a new matcher pipeline.": True,
+            "Answered a question.\nLOG: none (no research change)": False,
+            'Done.\n```log-json\n{"title": "x"}\n```': False,
+        }
+        for index, (reply, reminded) in enumerate(replies.items()):
+            thread = self.store.create_thread(1, {"title": f"Research {index}"}, "sample4geo")
+            self.store.submit(thread["id"], {"text": "Go", "nonce": f"r{index}"})
+            job = next(job for job in iter(self.store.claim, None) if job["thread"] == thread["id"])
+            self.store.finish(job, "done", reply)
+            with self.store.connect() as db:
+                texts = [row["text"] for row in db.execute("SELECT text FROM events WHERE thread=?", (thread["id"],))]
+            self.assertEqual(LOG_REMINDER in texts, reminded, reply)
+        reports, newest = self.store.log_reports(0)
+        self.assertEqual([r["text"][:5] for r in reports], ["Done."])
+        self.assertEqual(reports[0]["project"], "sample4geo")
+        self.assertEqual(self.store.log_reports(newest)[0], [])
 
     def test_astra_tree_spawns_within_cap_and_archive_cascades(self):
         astra = self.store.create_astra(1, "sample4geo", "Sample4Geo Atlas")
@@ -117,6 +150,131 @@ class AgentStoreTests(unittest.TestCase):
         self.store.set_enabled(1, False)
         with self.assertRaises(AgentConflict):
             self.store.start_task(8, 1, "Task", "x")
+
+    def arm(self, thread, watches, nonce="w"):
+        self.submit(thread, "Start the run", nonce)
+        job = self.store.claim()
+        block = "```hub-watch\n" + json.dumps({"watches": watches}) + "\n```\nTASK_STATUS: IN_PROGRESS"
+        self.store.finish(job, "done", response="Launched.\n" + block)
+        return job
+
+    def test_watches_arm_show_waiting_and_wake_once_with_evidence(self):
+        log = Path(self.temp.name) / "run.log"
+        log.write_text("step 1\n")
+        self.arm(self.first, [{"kind": "log", "path": str(log), "contains": "Traceback", "note": "train"},
+                              {"kind": "log", "path": str(log), "contains": "Traceback"},
+                              {"kind": "bogus"}])
+        data = self.store.thread(self.first["id"])
+        self.assertEqual([w["state"] for w in data["watches"]], ["armed"])
+        texts = [e["text"] for e in data["events"]]
+        self.assertTrue(any(t.startswith("Waiting: watch #1") for t in texts))
+        self.assertTrue(any(t.startswith("Already waiting") for t in texts))
+        self.assertTrue(any("kind must be one of" in t for t in texts))
+        self.assertEqual(self.store.indicators()[1][0]["kind"], "waiting")
+        self.assertEqual(self.store.check_watches(), 0)
+        with log.open("a") as stream:
+            stream.write("Traceback (most recent call last)\n")
+        self.assertEqual(self.store.check_watches(), 1)
+        self.assertEqual(self.store.check_watches(), 0)
+        woke = self.store.thread(self.first["id"])
+        self.assertIn("Traceback", woke["messages"][-1]["text"])
+        self.assertEqual(woke["jobs"][-1]["status"], "queued")
+        self.assertEqual(woke["watches"][0]["state"], "fired")
+        self.assertTrue(any(e["text"].startswith("Woke: watch #1") for e in woke["events"]))
+
+    def test_exit_watch_reports_crash_code_and_timer_stall_expire(self):
+        import subprocess
+        status = Path(self.temp.name) / "status"
+        quiet = Path(self.temp.name) / "quiet.log"
+        quiet.write_text("old\n")
+        os.utime(quiet, (time.time() - 3600, time.time() - 3600))
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        self.arm(self.first, [{"kind": "exit", "pid": child.pid, "status_file": str(status)},
+                              {"kind": "stall", "path": str(quiet), "seconds": 60},
+                              {"kind": "timer", "seconds": 600}])
+        self.assertEqual(self.store.check_watches(), 1)
+        self.assertIn("no new output", self.store.thread(self.first["id"])["messages"][-1]["text"])
+        status.write_text("1\n")
+        child.kill()
+        child.wait()
+        self.assertEqual(self.store.check_watches(), 1)
+        self.assertEqual(self.store.check_watches(now=time.time() + 601), 1)
+        messages = [m["text"] for m in self.store.thread(self.first["id"])["messages"]]
+        self.assertTrue(any("non-zero status (1)" in t for t in messages))
+        self.assertTrue(any("timer elapsed" in t for t in messages))
+
+    def test_watches_do_not_wake_closed_threads_and_wake_budget_is_enforced(self):
+        self.arm(self.first, [{"kind": "timer", "seconds": 10}])
+        self.store.set_closed(self.first["id"], True)
+        self.assertEqual(self.store.check_watches(now=time.time() + 11), 0)
+        data = self.store.thread(self.first["id"])
+        self.assertEqual(data["watches"][0]["state"], "cancelled")
+        self.assertEqual(len(data["messages"]), 2)  # request and reply only, no wake message
+        self.arm(self.second, [{"kind": "timer", "seconds": 10}], nonce="s")
+        with self.store.connect() as db:
+            db.execute("INSERT INTO watches(thread,kind,params,dedupe,created,expires,state) "
+                       "SELECT ?,'timer','{}',hex(randomblob(4)),0,0,'fired' FROM "
+                       "(WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<20) SELECT i FROM n)",
+                       (self.second["id"],))
+        self.assertEqual(self.store.check_watches(now=time.time() + 11), 0)
+        self.assertTrue(any("limit" in e["text"] for e in self.store.thread(self.second["id"])["events"]))
+
+    def test_operator_can_cancel_a_watch(self):
+        self.arm(self.first, [{"kind": "timer", "seconds": 100 + i} for i in range(5)] + [{"kind": "timer", "seconds": 999}])
+        self.assertEqual(self.store.cancel_watch(self.first["id"], 1), {"ok": True})
+        with self.assertRaises(ValueError):
+            self.store.cancel_watch(self.first["id"], 1)
+        self.assertEqual(sum(w["state"] == "armed" for w in self.store.thread(self.first["id"])["watches"]), 4)
+
+    def test_hubctl_run_is_supervised_scoped_to_its_turn_and_wakes_on_crash(self):
+        self.submit(self.first, "Run it", "r")
+        job = self.store.claim()
+        with self.assertRaises(ValueError):
+            self.store.ctl_run("not-a-real-token-at-all", ["true"])
+        info = self.store.ctl_run(job["token"], [sys.executable, "-c", "import sys; print('boom'); sys.exit(3)"],
+                                  extra=[{"kind": "log", "contains": "never-appears"}])
+        for _ in range(100):
+            if os.path.exists(info["status_file"]):
+                break
+            time.sleep(0.05)
+        self.assertEqual(Path(info["status_file"]).read_text().strip(), "3")
+        listing = self.store.ctl_list(job["token"])
+        self.assertTrue(listing["runs"][0]["state"].startswith("crashed (exit 3)"))
+        self.store.finish(job, "done", response="Waiting.\nTASK_STATUS: IN_PROGRESS")
+        self.assertEqual(self.store.check_watches(), 1)
+        wake = self.store.thread(self.first["id"])["messages"][-1]["text"]
+        self.assertIn("non-zero status (3)", wake)
+        self.assertIn("boom", wake)
+        self.assertEqual([w["state"] for w in self.store.thread(self.first["id"])["watches"]], ["cancelled", "fired"])
+        self.assertEqual(self.store.check_watches(), 0)
+        with self.assertRaises(ValueError):
+            self.store.ctl_watch(job["token"], [{"kind": "timer", "seconds": 10}])
+
+    def test_done_reply_cancels_leftover_watches(self):
+        self.arm(self.first, [{"kind": "timer", "seconds": 500}])
+        self.submit(self.first, "Check", "d")
+        self.store.finish(self.store.claim(), "done", response="All finished.\nTASK_STATUS: DONE")
+        self.assertEqual(self.store.thread(self.first["id"])["watches"][0]["state"], "cancelled")
+        self.assertNotEqual(self.store.indicators().get(1, [{}])[0].get("kind"), "waiting")
+
+    def test_hubctl_cli_arms_a_watch_and_rejects_use_outside_a_turn(self):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        import hubctl
+        self.submit(self.first, "Wait", "c")
+        job = self.store.claim()
+        env = {"HUB_AGENT_DIR": str(self.store.directory), "HUB_JOB_TOKEN": job["token"]}
+        out, err = io.StringIO(), io.StringIO()
+        with patch.dict(os.environ, env), redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(hubctl.main(["watch", "timer", "60", "--note", "check"]), 0)
+            self.assertEqual(hubctl.main(["watch", "port", "9"]), 0)
+            self.assertEqual(hubctl.main(["watch", "bogus", "1"]), 1)
+        self.assertEqual([w["kind"] for w in self.store.thread(self.first["id"])["watches"]], ["port", "timer"])
+        with patch.dict(os.environ, {"HUB_AGENT_DIR": str(self.store.directory)}, clear=False), redirect_stderr(err):
+            os.environ.pop("HUB_JOB_TOKEN", None)
+            self.assertEqual(hubctl.main(["ls"]), 1)
 
     def test_threads_resume_unique_sessions_and_turns_are_serialized(self):
         self.submit(self.first)
@@ -314,6 +472,24 @@ class AgentHTTPTests(unittest.TestCase):
         self.assertEqual(self.request("POST", f"/api/agents/channels/{self.channel}/threads",
                                      {"title": ""}, cookie)[0], 400)
 
+    def test_http_backends_and_agy_thread_creation(self):
+        cookie = self.login()
+        status, data, _ = self.request("GET", "/api/agents/backends", cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["backend"], "copilot")
+        self.assertEqual([b["id"] for b in data["backends"]], ["copilot", "agy", "claude", "codex"])
+        with patch("agent_chat.fetch_models", return_value=[{"id": "gemini-4-argon-medium", "name": "Gemini 4 Argon (Medium)", "cost": "", "default": True}]):
+            status, models_data, _ = self.request("GET", "/api/agents/models?backend=agy", cookie=cookie)
+            self.assertEqual(status, 200)
+            self.assertEqual(models_data["models"][0]["id"], "gemini-4-argon-medium")
+            status, thread, _ = self.request(
+                "POST", f"/api/agents/channels/{self.channel}/threads",
+                {"title": "HTTP AGY Thread", "backend": "agy", "model": "gemini-4-argon-medium"}, cookie,
+            )
+            self.assertEqual(status, 201)
+            self.assertEqual(thread["backend"], "agy")
+            self.assertEqual(thread["model"], "gemini-4-argon-medium")
+
 
 class AgentWorkerTests(unittest.TestCase):
     submit = AgentStoreTests.submit
@@ -365,6 +541,318 @@ print(json.dumps({'type': 'result', 'sessionId': session, 'exitCode': 0}), flush
         result = self.store.thread(self.first["id"])
         self.assertEqual(result["jobs"][0]["status"], "cancelled")
         self.assertEqual(len(result["messages"]), 1)
+
+
+class AntigravityBackendTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.fake_agy = self.root / "fake-agy"
+        self.fake_agy.write_text(f"#!{sys.executable}\n" + """
+import json, os, pathlib, sys
+args = sys.argv[1:]
+if args[:1] == ['acp']:
+    for line in sys.stdin:
+        msg = json.loads(line)
+        if msg.get('id') == 1:
+            print(json.dumps({'jsonrpc': '2.0', 'id': 1, 'result': {'protocolVersion': 1}}), flush=True)
+        elif msg.get('id') == 2:
+            if os.environ.get('FAKE_AGY_ACP_EMPTY'):
+                print(json.dumps({'jsonrpc': '2.0', 'id': 2, 'result': {'models': {}}}), flush=True)
+            else:
+                print(json.dumps({'jsonrpc': '2.0', 'id': 2, 'result': {'models': {
+                    'currentModelId': 'gemini-4-argon-medium',
+                    'availableModels': [
+                        {'modelId': 'gemini-4-argon-medium', 'name': 'Gemini 4 Argon (Medium)'},
+                        {'modelId': 'gemini-3.8-flash-low', 'name': 'Gemini 3.8 Flash (Low)'},
+                    ],
+                }}}), flush=True)
+            break
+    sys.exit(0)
+if args[:1] == ['models']:
+    sys.stdout.write('\\x1b[2K\\rFetching available models...\\rgemini-4-argon-medium  Gemini 4 Argon (Medium)\\n')
+    sys.stdout.flush()
+    sys.exit(0)
+conv = args[args.index('--conversation') + 1]
+add_dir = args[args.index('--add-dir') + 1]
+req = pathlib.Path(add_dir) / 'request.txt'
+assert req.is_file(), 'request.txt missing in --add-dir'
+prompt_text = req.read_text()
+assert 'Antigravity session' in prompt_text, prompt_text
+for forbidden in ('ANTIGRAVITY_CONVERSATION_ID', 'ANTIGRAVITY_CSRF_TOKEN', 'COPILOT_AGENT_SESSION_ID'):
+    assert forbidden not in os.environ, f'{forbidden} leaked into child env'
+allocated = os.environ.get('FAKE_AGY_ALLOCATED_ID') or conv
+print(json.dumps({'event': 'init', 'conversation_id': allocated, 'init': {'model': 'gemini-4-argon-medium'}}), flush=True)
+print(json.dumps({'event': 'step_update', 'step_update': {
+    'conversation_id': allocated, 'step_index': 1, 'state': 'ACTIVE',
+    'step_type': 'tool', 'tool_name': 'read_file',
+    'tool_info': {'name': 'read_file', 'parameters': {'Path': str(req)}},
+}}), flush=True)
+print(json.dumps({'event': 'step_update', 'step_update': {
+    'conversation_id': allocated, 'step_index': 1, 'state': 'DONE',
+    'step_type': 'tool', 'tool_name': 'read_file',
+    'tool_info': {'name': 'read_file', 'parameters': {'Path': str(req)}, 'output': '1 lines'},
+}}), flush=True)
+print(json.dumps({'event': 'step_update', 'step_update': {
+    'conversation_id': allocated, 'step_index': 2, 'state': 'ACTIVE',
+    'step_type': 'agent_response', 'text_delta': 'Antigravity ',
+}}), flush=True)
+print(json.dumps({'event': 'step_update', 'step_update': {
+    'conversation_id': allocated, 'step_index': 2, 'state': 'DONE',
+    'step_type': 'agent_response', 'text_delta': 'verified\\n',
+}}), flush=True)
+status = os.environ.get('FAKE_AGY_STATUS', 'SUCCESS')
+err = os.environ.get('FAKE_AGY_ERROR', '')
+print(json.dumps({'event': 'result', 'result': {
+    'conversation_id': allocated, 'status': status,
+    'response': 'Antigravity verified\\n' if status == 'SUCCESS' else '',
+    'error': err,
+}}), flush=True)
+""")
+        self.fake_agy.chmod(0o700)
+
+    def test_agy_backend_detection_acp_models_and_cli_fallback(self):
+        from agent_chat import detect_backend, fetch_models, normalize_backend
+        self.assertEqual(normalize_backend("antigravity"), "agy")
+        self.assertEqual(normalize_backend("AGY"), "agy")
+        self.assertEqual(normalize_backend("copilot"), "copilot")
+        with self.assertRaises(ValueError):
+            normalize_backend("unknown-cli")
+        self.assertEqual(detect_backend("/usr/local/bin/agy"), "agy")
+        self.assertEqual(detect_backend(str(self.fake_agy)), "agy")
+        self.assertEqual(detect_backend("/usr/local/bin/copilot"), "copilot")
+        models = fetch_models(str(self.fake_agy), backend="agy")
+        self.assertEqual([m["id"] for m in models], ["gemini-4-argon-medium", "gemini-3.8-flash-low"])
+        self.assertTrue(models[0]["default"])
+        with patch.dict(os.environ, {"FAKE_AGY_ACP_EMPTY": "1"}):
+            fallback = fetch_models(str(self.fake_agy), backend="agy")
+        self.assertEqual(fallback[0]["id"], "gemini-4-argon-medium")
+
+    def test_agy_stream_json_turn_session_binding_and_multi_turn_resume(self):
+        with patch.dict(os.environ, {"HUB_AGY": str(self.fake_agy)}):
+            store = AgentStore(self.root / "agents", backend="agy")
+            store.set_enabled(1, True)
+            thread = store.create_thread(1, {"title": "AGY task", "model": "gemini-4-argon-medium"})
+            self.assertEqual(thread["backend"], "agy")
+            store.submit(thread["id"], {"text": "First turn", "nonce": "n1"})
+            job1 = store.claim()
+            coordinator = Coordinator(store, str(self.fake_agy), self.root, backend="agy")
+            with patch.dict(os.environ, {
+                "FAKE_AGY_ALLOCATED_ID": "agy-conv-11112222",
+                "ANTIGRAVITY_CONVERSATION_ID": "parent-session-should-be-scrubbed",
+            }):
+                coordinator.run_job(job1)
+            state1 = store.thread(thread["id"])
+            self.assertEqual(state1["jobs"][0]["status"], "done")
+            self.assertEqual(state1["thread"]["session_id"], "agy-conv-11112222")
+            self.assertEqual(state1["messages"][-1]["text"], "Antigravity verified")
+            kinds = [e["kind"] for e in state1["events"]]
+            self.assertIn("tool.execution_start", kinds)
+            self.assertIn("tool.execution_complete", kinds)
+            # Second turn must reuse the bound Antigravity conversation ID.
+            store.submit(thread["id"], {"text": "Second turn", "nonce": "n2"})
+            job2 = store.claim()
+            self.assertEqual(job2["session_id"], "agy-conv-11112222")
+            coordinator.run_job(job2)
+            state2 = store.thread(thread["id"])
+            self.assertEqual(state2["jobs"][1]["status"], "done")
+            # A mismatched conversation ID on a subsequent turn must fail closed.
+            store.submit(thread["id"], {"text": "Third turn", "nonce": "n3"})
+            job3 = store.claim()
+            with patch.dict(os.environ, {"FAKE_AGY_ALLOCATED_ID": "unexpected-other-conv"}):
+                coordinator.run_job(job3)
+            state3 = store.thread(thread["id"])
+            self.assertEqual(state3["jobs"][2]["status"], "failed")
+            self.assertIn("different session ID", state3["jobs"][2]["error"])
+
+    def test_mixed_copilot_and_agy_threads_and_astra_worker_inheritance(self):
+        fake_copilot = self.root / "fake-copilot"
+        fake_copilot.write_text(f"#!{sys.executable}\n" + """
+import json, sys
+session = sys.argv[sys.argv.index('--session-id') + 1]
+print(json.dumps({'type': 'assistant.message', 'data': {'content': 'Copilot reply', 'toolRequests': []}}), flush=True)
+print(json.dumps({'type': 'result', 'sessionId': session, 'exitCode': 0}), flush=True)
+""")
+        fake_copilot.chmod(0o700)
+        with patch.dict(os.environ, {"HUB_COPILOT": str(fake_copilot), "HUB_AGY": str(self.fake_agy)}):
+            store = AgentStore(self.root / "mixed-agents")
+            store.set_enabled(1, True)
+            self.assertEqual(store.backend, "copilot")
+            copilot_thread = store.create_thread(1, {"title": "Default Copilot"})
+            agy_thread = store.create_thread(1, {"title": "Paired AGY", "backend": "antigravity",
+                                                 "model": "gemini-4-argon-medium"})
+            self.assertEqual(copilot_thread["backend"], "")
+            self.assertEqual(agy_thread["backend"], "agy")
+            store.submit(copilot_thread["id"], {"text": "Run copilot", "nonce": "c1"})
+            store.submit(agy_thread["id"], {"text": "Run agy", "nonce": "a1"})
+            coordinator = Coordinator(store, str(fake_copilot), self.root)
+            for _ in range(2):
+                job = store.claim()
+                coordinator.run_job(job)
+            self.assertEqual(store.thread(copilot_thread["id"])["messages"][-1]["text"], "Copilot reply")
+            self.assertEqual(store.thread(agy_thread["id"])["messages"][-1]["text"], "Antigravity verified")
+            # Astra thread on Antigravity spawns workers that inherit the agy backend.
+            astra = store.create_astra(1, "sample4geo", "Sample4Geo", backend="agy")
+            self.assertEqual(astra["backend"], "agy")
+            store.submit(astra["id"], {"text": "Coordinate", "nonce": "as1"})
+            astra_job = store.claim()
+            report = 'Plan\n```spawn-json\n{"agents": [{"title": "AGY Worker", "brief": "Inspect repo"}]}\n```'
+            store.finish(astra_job, "done", response=report)
+            worker_job = store.claim()
+            self.assertEqual(worker_job["backend"], "agy")
+
+    def test_doctor_and_install_script_agy_support(self):
+        import io
+        import subprocess
+        from contextlib import redirect_stdout
+        from agent_worker import main as worker_main
+        with patch.dict(os.environ, {"HUB_AGY": str(self.fake_agy), "HUB_AGENT_BACKEND": "agy"}):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = worker_main(["--doctor", "--json"])
+            self.assertEqual(rc, 0)
+            report = json.loads(buf.getvalue())
+            self.assertEqual(report["default_backend"], "agy")
+            agy_info = next(item for item in report["backends"] if item["id"] == "agy")
+            self.assertTrue(agy_info["ready"])
+            self.assertEqual(agy_info["model_count"], 2)
+        xdg = self.root / "xdg"
+        install = Path(__file__).resolve().parent / "install.sh"
+        res = subprocess.run(
+            [str(install), "--agents", "--agy", "--no-start"],
+            env={**os.environ, "XDG_CONFIG_HOME": str(xdg)},
+            capture_output=True, text=True, check=True,
+        )
+        self.assertIn("not started", res.stdout)
+        agent_unit = (xdg / "systemd/user/project-hub-agents.service").read_text()
+        web_unit = (xdg / "systemd/user/project-hub.service").read_text()
+        self.assertIn("Environment=HUB_AGENT_BACKEND=agy", agent_unit)
+        self.assertIn("Environment=HUB_AGENT_BACKEND=agy", web_unit)
+
+
+class ClaudeCodexBackendTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.claude_home, self.codex_home = self.root / "claude", self.root / "codex"
+        self.fake_claude = self.root / "fake-claude"
+        self.fake_claude.write_text(f"#!{sys.executable}\n" + """
+import json, os, pathlib, sys
+args = sys.argv[1:]
+if 'CLAUDECODE' in os.environ:
+    sys.exit('parent session leaked')
+flag = '--resume' if '--resume' in args else '--session-id'
+sid = args[args.index(flag) + 1]
+log = pathlib.Path(os.environ['CLAUDE_CONFIG_DIR'], 'projects', 'p')
+log.mkdir(parents=True, exist_ok=True)
+(log / (sid + '.jsonl')).write_text(flag)
+(log / 'flags.txt').open('a').write(flag + ' ' + ' '.join(a for a in args if a == '--model') + '\\n')
+emit = lambda o: print(json.dumps(o), flush=True)
+emit({'type': 'system', 'subtype': 'init', 'session_id': sid})
+emit({'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'id': 't1', 'name': 'Read', 'input': {'file_path': 'x'}}]}})
+emit({'type': 'user', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 't1', 'content': 'ok'}]}})
+emit({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'Claude verified'}]}})
+bad = os.environ.get('FAKE_CLAUDE_ERROR')
+emit({'type': 'result', 'subtype': 'error_during_execution' if bad else 'success', 'is_error': bool(bad),
+      'result': bad or 'Claude verified', 'session_id': sid})
+""")
+        self.fake_claude.chmod(0o700)
+        self.fake_codex = self.root / "fake-codex"
+        self.fake_codex.write_text(f"#!{sys.executable}\n" + """
+import json, os, pathlib, sys
+args = sys.argv[1:]
+assert args[0] == 'exec' and 'CODEX_THREAD_ID' not in os.environ
+resumed = 'resume' in args
+sid = args[args.index('resume') + 1] if resumed else 'codex-thread-0001'
+day = pathlib.Path(os.environ['CODEX_HOME'], 'sessions', '2026', '01', '01')
+day.mkdir(parents=True, exist_ok=True)
+(day / ('rollout-2026-01-01T00-00-00-' + sid + '.jsonl')).write_text('{}')
+emit = lambda o: print(json.dumps(o), flush=True)
+emit({'type': 'thread.started', 'thread_id': sid})
+emit({'type': 'item.started', 'item': {'id': 'i1', 'type': 'command_execution', 'command': 'ls', 'status': 'in_progress'}})
+emit({'type': 'item.completed', 'item': {'id': 'i1', 'type': 'command_execution', 'command': 'ls', 'aggregated_output': 'a', 'exit_code': 0, 'status': 'completed'}})
+emit({'type': 'item.completed', 'item': {'id': 'i2', 'type': 'agent_message', 'text': 'Codex verified'}})
+if os.environ.get('FAKE_CODEX_FAIL'):
+    emit({'type': 'turn.failed', 'error': {'message': 'quota exceeded'}})
+    sys.exit(1)
+emit({'type': 'turn.completed', 'usage': {}})
+""")
+        self.fake_codex.chmod(0o700)
+        patcher = patch.dict(os.environ, {
+            "HUB_CLAUDE": str(self.fake_claude), "HUB_CODEX": str(self.fake_codex),
+            "CLAUDE_CONFIG_DIR": str(self.claude_home), "CODEX_HOME": str(self.codex_home),
+            "CLAUDECODE": "1", "CODEX_THREAD_ID": "parent",
+        })
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_turn(self, store, coordinator, thread, text, **env):
+        store.submit(thread["id"], {"text": text, "nonce": text})
+        with patch.dict(os.environ, env):
+            coordinator.run_job(store.claim())
+        return store.thread(thread["id"])
+
+    def test_backend_names_models_and_commands(self):
+        self.assertEqual(detect_backend("/x/claude"), "claude")
+        self.assertEqual(normalize_backend("Claude-Code"), "claude")
+        self.assertEqual(normalize_backend("codex"), "codex")
+        self.assertEqual([m["id"] for m in fetch_models("claude", backend="claude")], ["sonnet", "opus", "haiku"])
+        (self.codex_home).mkdir()
+        (self.codex_home / "models_cache.json").write_text(json.dumps(
+            {"models": [{"slug": "gpt-5-codex", "display_name": "GPT-5 Codex"}, {"slug": "hidden", "visibility": "hide"}]}))
+        self.assertEqual([m["id"] for m in fetch_models("codex", backend="codex")], ["gpt-5-codex"])
+        job = {"session_id": "s1", "model": "opus"}
+        request = Path("/tmp/turn-x/request.txt")
+        claude = Coordinator.build_command("claude", "claude", job, request)
+        self.assertEqual(claude[claude.index("--session-id") + 1], "s1")
+        self.assertEqual(claude[-2:], ["--model", "opus"])
+        codex = Coordinator.build_command("codex", "codex", {**job, "model": "m"}, request)
+        self.assertEqual(codex[:2], ["codex", "exec"])
+        self.assertNotIn("resume", codex)
+
+    def test_claude_turns_resume_the_same_session_and_report_failures(self):
+        store = AgentStore(self.root / "agents", backend="claude")
+        store.set_enabled(1, True)
+        thread = store.create_thread(1, {"title": "Claude task", "model": "opus"})
+        self.assertEqual(thread["backend"], "claude")
+        coordinator = Coordinator(store, str(self.fake_claude), self.root, backend="claude")
+        first = self.run_turn(store, coordinator, thread, "one")
+        self.assertEqual(first["jobs"][0]["status"], "done")
+        self.assertEqual(first["messages"][-1]["text"], "Claude verified")
+        kinds = [e["kind"] for e in first["events"]]
+        self.assertIn("tool.execution_start", kinds)
+        self.assertIn("tool.execution_complete", kinds)
+        second = self.run_turn(store, coordinator, thread, "two")
+        self.assertEqual(second["jobs"][1]["status"], "done")
+        flags = (self.claude_home / "projects/p/flags.txt").read_text().split("\n")
+        self.assertEqual(flags[:2], ["--session-id --model", "--resume --model"])
+        failed = self.run_turn(store, coordinator, thread, "three", FAKE_CLAUDE_ERROR="rate limited")
+        self.assertEqual(failed["jobs"][2]["status"], "failed")
+        self.assertIn("rate limited", failed["jobs"][2]["error"])
+
+    def test_codex_binds_thread_id_then_resumes(self):
+        store = AgentStore(self.root / "agents", backend="codex")
+        store.set_enabled(1, True)
+        thread = store.create_thread(1, {"title": "Codex task"})
+        coordinator = Coordinator(store, str(self.fake_codex), self.root, backend="codex")
+        first = self.run_turn(store, coordinator, thread, "one")
+        self.assertEqual(first["jobs"][0]["status"], "done")
+        self.assertEqual(first["thread"]["session_id"], "codex-thread-0001")
+        self.assertEqual(first["messages"][-1]["text"], "Codex verified")
+        self.assertIn("tool.execution_complete", [e["kind"] for e in first["events"]])
+        second = self.run_turn(store, coordinator, thread, "two")
+        self.assertEqual(second["jobs"][1]["status"], "done")
+        failed = self.run_turn(store, coordinator, thread, "three", FAKE_CODEX_FAIL="1")
+        self.assertEqual(failed["jobs"][2]["status"], "failed")
+        self.assertIn("quota exceeded", failed["jobs"][2]["error"])
+
+    def test_doctor_lists_all_backends(self):
+        from agent_worker import doctor
+        report = {item["id"]: item for item in doctor(timeout=5)["backends"]}
+        self.assertEqual(set(report), {"copilot", "agy", "claude", "codex"})
+        self.assertTrue(report["claude"]["installed"] and report["codex"]["installed"])
 
 
 if __name__ == "__main__":

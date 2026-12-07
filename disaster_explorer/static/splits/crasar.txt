@@ -1,0 +1,169 @@
+CRASAR-U-DROIDs | What is held out?
+
+Decision: keep the native folders for benchmark comparisons. Test holds out four disasters;
+validation is not independent geography. Different survey names and building IDs conceal
+identical annotated footprints, including some observed in the same vendor acquisition.
+
+Published protocol: Manzini, Perali, Karnik & Murphy, arXiv:2407.17673v2,
+Dataset Composition / Train & Test Split; Tables VI–VII: https://arxiv.org/abs/2407.17673v2
+The authors deliberately chose whole disasters, balancing disaster type and mosaic count,
+not a chronological or tile-random split: 40 train / 12 test UAS mosaics, no validation.
+Paper-reproduction HF revision (Papers.md): ae3e394cf0377e6e2ccd8fcef64dbdaffd766434.
+
+Expanded release, authors' README, Papers.md, statistics.csv, imagery and BDA JSONs:
+https://huggingface.co/datasets/CRASAR/CRASAR-U-DROIDs/tree/5b7d32ca39ec441edcf79390c04ff61a34763417
+The release card identifies four validation surveys carved from the original train disasters,
+along with their other sensors and DSMs; selection is not stated to be random or spatially buffered.
+Verified full inventory: 936 files, 218,786,995,628 bytes; not the four-area demo.
+Local inventory SHA256: 5acea8f0ac7ac674c0d0d4e953cd94f5a3a80444d87658729d22baded24ee448
+statistics.csv Git blob: f419998398b6fff40ff9f082c206bddb75250d22.
+
+Split   survey/UAS  crewed  satellite  image products  DSM  BDA rows  unique building IDs
+train           36      44        136             216   21     95967                15181
+valid            4       3         10              17    3     12884                 2439
+test            12       6         14              32    5     13651                 4083
+train UAS by event: Champlain Towers Collapse (1), Hurricane Harvey (4), Hurricane Ian (23), Hurricane Ida (4), Hurricane Laura (2), Kilauea Eruption (2)
+  Annotation files: building_alignment_adjustments: 216, building_damage_assessment: 216, road_alignment_adjustments: 36, road_damage_assessment: 36
+valid UAS by event: Hurricane Ian (2), Hurricane Ida (1), Kilauea Eruption (1)
+  Annotation files: building_alignment_adjustments: 17, building_damage_assessment: 17, road_alignment_adjustments: 4, road_damage_assessment: 4
+test UAS by event: Hurricane Idalia (2), Hurricane Michael (2), Mayfield Tornado (3), Mussett Bayou Fire (5)
+  Annotation files: building_alignment_adjustments: 32, building_damage_assessment: 32, road_alignment_adjustments: 12, road_damage_assessment: 12
+valid survey IDs: 1001-Harlem-Heights, 1002-Ft-Myers-Beach-LCSO, 2018-05-18-X5-visible-Kahukai, 20210831-LA-DIV-01
+A survey ID is the complete UAS basename before .geo.tif; other platforms are clips, not
+independent survey places. DSM is a derivative, not another labeled capture. BDA counts
+are observations, not unique structures. Platforms are types/models, not airframe serials.
+Georeferencing headers accepted: train: 236/237, valid: 20/20, test: 37/37
+  Unknown raster extent (range unavailable or inconsistent with pinned size): train/imagery/SATELLITE/1002-Palm-Acers.2.geo.tif_10200100B01E7400-visual.tif.geo.tif
+
+CSV reconciliation: 269 rows; 265 basenames match imagery; exclude these CSV-only rows:
+  Validation / 1001-Harlem-Heights.geo.tif_20220929a_RGB.geo.tif
+  Train / 1001-Iona-Point.geo.tif_20220930d_RGB.geo.tif
+  Train / 1001-McGregor-College-Pkwy-South.3.geo.tif_20220930d_RGB.geo.tif
+  Train / 1002-Boca-Grande.1.geo.tif_20221001b_RGB.geo.tif
+Event uses the parent UAS row: the 0827-B-02 NOAA 20200829b clip is labeled Harvey in
+the CSV while the survey and release card imply Laura. Its UAS date says 9/3/2017;
+CSV dates are as published, not independently verified acquisition timestamps.
+
+Pairwise tests. Filename/digest = complete delivered imagery products (excluding DSM);
+NOAA token = dated product/batch, not a flight/frame ID; Maxar token = catalog scene ID.
+Exact WGS84 polygon = same published ordered building ring, at stored precision, modulo
+start vertex, winding and closure. Match is a shared annotated ground footprint; it does
+not require equal survey-scoped building_id, prove RGB equality, or guarantee visibility.
+
+TRAIN × VALID
+  Shared event: 3 — Hurricane Ian, Hurricane Ida, Kilauea Eruption
+  Shared scene: 0
+  Shared basename: 0
+  Shared digest: 0
+  Shared building ID: 0
+  Shared view ID: 254
+  Shared source type: 3 — CREWED, SATELLITE, UAS
+  Shared provider: 5 — DJI M600, DJI Mavic 2, MAXAR, NOAA, SenseFly eBee X
+  Shared polygon source: 2 — Microsoft, custom
+  Shared date: 9 — 1/21/2022, 10/1/2022, 10/2/2022, 10/3/2022, 4/29/2021, 5/18/2018, 5/7/2021, 8/31/2021, 9/30/2022
+  Shared provider/day: 10 — DJI M600 @ 5/18/2018, DJI Mavic 2 @ 10/1/2022, DJI Mavic 2 @ 10/2/2022, MAXAR @ 1/21/2022, MAXAR @ 10/3/2022, MAXAR @ 4/29/2021, MAXAR @ 5/7/2021, MAXAR @ 9/30/2022, NOAA @ 8/31/2021, NOAA @ 9/30/2022
+  Shared TIFF DateTime: 0
+  Shared CREWED: 2 — 20210831a_RGB.geo.tif, 20220930d_RGB.geo.tif
+  Shared SATELLITE: 6 — 10200100B01E7400-visual.tif.geo.tif, 10200100B0214600-visual.tif.geo.tif, 10300100DA368900-visual.tif.geo.tif, 10300100DA570A00-visual.tif.geo.tif, 10300100DB06A700-visual.tif.geo.tif, 10400100703E5500-visual.tif.geo.tif
+  Identical ground polygons: 255 distinct.
+    1001-Ft-Myers-Beach-DIRT / 1002-Ft-Myers-Beach-LCSO: 23
+    1002-Ft-Myers-Beach-TFD / 1002-Ft-Myers-Beach-LCSO: 178
+    1002-Kelly-Road / 1001-Harlem-Heights: 30
+    2018-05-18-X4S-visible-CentralPark / 2018-05-18-X5-visible-Kahukai: 22
+    2018-05-18-X5-visible-Geothermal / 2018-05-18-X5-visible-Kahukai: 2
+    Example ring vertex lon/lat (-154.909277, 19.465687); (capture, building_id, view_id):
+      ('2018-05-18-X4S-visible-CentralPark.geo.tif', '7174739379264cca9467b31d1e373a96', 'eb6f5736dace746a04b4e819579676e0')
+      ('2018-05-18-X5-visible-Kahukai.geo.tif', '9e34348b878a4db38adaf9ebaea048ef', 'eb6f5736dace746a04b4e819579676e0')
+    Same 20210831a_RGB.geo.tif, identical ground polygons: 0
+    Same 20220930d_RGB.geo.tif, identical ground polygons: 231
+    Same 10200100B01E7400-visual.tif.geo.tif, identical ground polygons: 30
+    Same 10200100B0214600-visual.tif.geo.tif, identical ground polygons: 230
+    Same 10300100DA368900-visual.tif.geo.tif, identical ground polygons: 1
+    Same 10300100DA570A00-visual.tif.geo.tif, identical ground polygons: 228
+    Same 10300100DB06A700-visual.tif.geo.tif, identical ground polygons: 230
+    Same 10400100703E5500-visual.tif.geo.tif, identical ground polygons: 229
+    Example parent product across distinct clips:
+      1001-Ft-Myers-Beach-Boone.geo.tif_10400100703E5500-visual.tif.geo.tif
+      1001-Harlem-Heights.geo.tif_10400100703E5500-visual.tif.geo.tif
+    Example parent product across distinct clips:
+      1001-Ft-Myers-Beach-Boone.geo.tif_20220930d_RGB.geo.tif
+      1001-Harlem-Heights.geo.tif_20220930d_RGB.geo.tif
+  Positive-area WGS84 raster-envelope intersections: 190/4720 file pairs incl. DSM;
+  143 positive-area native rectangular grid intersections in a common CRS.
+  Nearest labeled polygon representative points: 0.000 km (spherical distance).
+    2018-05-18-X4S-visible-CentralPark.geo.tif @ (-154.909277, 19.465687) / 2018-05-18-X5-visible-Kahukai.geo.tif @ (-154.909277, 19.465687)
+    Coordinates shown are witness ring vertices, not point-to-point distance inputs.
+
+TRAIN × TEST
+  Shared event: 0
+  Shared scene: 0
+  Shared basename: 0
+  Shared digest: 0
+  Shared building ID: 0
+  Shared view ID: 0
+  Shared source type: 3 — CREWED, SATELLITE, UAS
+  Shared provider: 6 — DJI Mavic 2, DJI Mavic Pro, DJI Phantom 4, MAXAR, NOAA, SenseFly eBee X
+  Shared polygon source: 2 — Microsoft, custom
+  Shared date: 0
+  Shared provider/day: 0
+  Shared TIFF DateTime: 0
+  Shared CREWED: 0
+  Shared SATELLITE: 0
+  Identical ground polygons: 0 distinct.
+  Positive-area WGS84 raster-envelope intersections: 0/8732 file pairs incl. DSM;
+  0 positive-area native rectangular grid intersections in a common CRS.
+  Nearest labeled polygon representative points: 334.252 km (spherical distance).
+    1002-Boca-Grande.5.geo.tif_20220930a_RGB.geo.tif @ (-82.280861, 26.810369) / 20230831-Jena-SteinhatcheeRiverSouth.geo.tif_20230902a_RGB.geo.tif @ (-83.361594, 29.661631)
+    Coordinates shown are witness ring vertices, not point-to-point distance inputs.
+
+VALID × TEST
+  Shared event: 0
+  Shared scene: 0
+  Shared basename: 0
+  Shared digest: 0
+  Shared building ID: 0
+  Shared view ID: 0
+  Shared source type: 3 — CREWED, SATELLITE, UAS
+  Shared provider: 4 — DJI Mavic 2, MAXAR, NOAA, SenseFly eBee X
+  Shared polygon source: 2 — Microsoft, custom
+  Shared date: 0
+  Shared provider/day: 0
+  Shared TIFF DateTime: 0
+  Shared CREWED: 0
+  Shared SATELLITE: 0
+  Identical ground polygons: 0 distinct.
+  Positive-area WGS84 raster-envelope intersections: 0/740 file pairs incl. DSM;
+  0 positive-area native rectangular grid intersections in a common CRS.
+  Nearest labeled polygon representative points: 377.047 km (spherical distance).
+    1001-Harlem-Heights.geo.tif_20220930d_RGB.geo.tif @ (-81.94462068096017, 26.50935500509106) / 20230831-Jena-SteinhatcheeRiverSouth.geo.tif_20230902a_RGB.geo.tif @ (-83.361594, 29.661631)
+    Coordinates shown are witness ring vertices, not point-to-point distance inputs.
+
+Interpretation: at state scale, all three contain Florida (e.g. Ft Myers Beach, Harlem
+Heights, Mexico Beach respectively); different disasters do not mean a new state. At
+survey scale, names are disjoint; at ground scale, the five pairs above share polygons.
+Although the release card describes view_id as a unique view, here the same ID recurs
+across files and splits. Neither that field nor building_id alone is a spatial split key.
+NOAA and Maxar occur even across held-out disasters; provider alone is not
+leakage. The train/valid LA-DIV-01 name stem occurs on 20210902 vs 20210831, but names
+alone do not establish overlap. Ft Myers Beach and Kilauea overlaps above are measured.
+A shared TIFF DateTime is a file timestamp, not necessarily exposure time. Raw drone frames,
+flight identifiers, aircraft serials, exact acquisition times and pixel-mask coincidence were
+not established. GeoTIFF grid boundaries include nodata; envelopes use 21-point-per-edge
+densification in EPSG:4326, not sensor swaths. Closest points are unweighted means of
+non-closure ring vertices, compared on the unit sphere, not polygon edge separations.
+Missing matches do not certify absence of unseen, differently surveyed or unlabeled assets.
+
+Recommendation: use native train/valid/test and label validation as same-disaster for tuning;
+report test per disaster/platform and use disaster-level uncertainty, not independent tiles.
+For new-disaster tuning, group validation by whole training disasters; leave native test untouched.
+For a separate novel-place protocol, join co-located/overlapping surveys and repeated
+building footprints with a predeclared spatial buffer; group all dates, clips, labels, tiles
+and DSMs. Group parent acquisitions too when claiming new-acquisition independence. Check
+components before splitting, document lost coverage, and compare as a separate protocol.
+No records reassigned; no model trained.
+
+Reproduce from disaster_explorer/ (requirements.txt):
+  .venv/bin/python adapters/crasar_split_audit.py --verify-tree
+Requires data/crasar/inventory.json. Missing pinned BDA JSONs/statistics are fetched and
+content-verified. Raster metadata uses bounded HTTP 206 ranges, cached under .crasar-cache;
+no new raster files, image tiles or pixel arrays are downloaded.

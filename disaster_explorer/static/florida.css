@@ -1,0 +1,33 @@
+.fl-view {min-width:0;font-size:13px;color:var(--text);font-variant-numeric:tabular-nums}
+.fl-view * {box-sizing:border-box}
+.fl-view .fl-tools,.fl-view .fl-links,.fl-view .fl-foot {display:flex;flex-wrap:wrap;align-items:end;gap:8px 12px;margin:8px 0}
+.fl-view label {display:grid;gap:3px;max-width:100%;color:var(--muted);font-size:12px}
+.fl-view select,.fl-view button {font:inherit;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:6px;min-height:34px;padding:4px 8px;max-width:100%}
+.fl-view input {accent-color:var(--mint);width:112px}
+.fl-stage {position:relative;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--bg)}
+.fl-stage canvas {width:100%;height:clamp(370px,64vh,780px);display:block;touch-action:none;cursor:crosshair}
+.fl-view canvas:focus-visible {outline-offset:-3px}
+.fl-nav {position:absolute;top:8px;right:8px;display:flex;gap:4px}
+.fl-nav button {min-width:36px;background:var(--panel);color:var(--text)}
+.fl-view .fl-foot {justify-content:space-between;color:var(--muted);font-size:12px}
+.fl-view .fl-status {font-weight:550;margin:4px 0 8px;color:var(--text)}
+.fl-view .fl-warn {color:var(--warning)}
+.fl-view details {border-top:1px solid var(--border);padding:7px 0;overflow-wrap:anywhere}
+.fl-view summary {cursor:pointer;font-weight:600}
+.fl-view p {margin:5px 0}
+.fl-view a {color:var(--mint)}
+.fl-view [hidden] {display:none!important}
+.fl-view {container-type:inline-size}
+.fl-steps {display:flex;gap:4px}
+.fl-steps button:disabled {opacity:.45}
+.fl-pair {display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:8px}
+.fl-pair canvas {height:auto;aspect-ratio:4/3}
+.fl-reference {position:relative;align-self:stretch;min-width:0;margin:0;background:var(--bg);border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.fl-reference img {position:absolute;width:100%;height:100%;object-fit:contain}
+.fl-reference figcaption {position:absolute;bottom:8px;left:8px;right:auto;z-index:1;background:var(--panel);color:var(--text);padding:3px 6px;font-size:12px}
+@media(max-width:560px) {.fl-stage canvas {height:430px}.fl-view select{max-width:260px}}
+@container (max-width:620px) {
+  .fl-pair {grid-template-columns:1fr}
+  .fl-pair canvas {height:auto}
+  .fl-reference {height:clamp(180px,62cqw,300px)}
+}

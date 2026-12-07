@@ -1,0 +1,21 @@
+{
+  "items": {
+    "sequence": ["feasible but missing", "The paper explicitly directs researchers to the authors for raw data used to generate orthomosaics. The inspected release has map products, not time-ordered onboard photographs or video."],
+    "intrinsics": ["feasible but missing", "The paper lists UAV models, but the downloaded rasters do not supply lens calibration per flight. Ask for the mapping project, camera model, calibrated parameters and their provenance."],
+    "poses": ["feasible but missing", "A raster affine locates mosaic pixels, not drone cameras. No frame-indexed position/orientation or camera-to-map extrinsic is present in the pinned release."],
+    "geometry": ["officially available", "Native DSM GeoTIFFs accompany selected surveys, including Kelly Road and McGregor/College Parkway South 3. The viewer meshes their masked samples; there is no native camera depth or point-cloud model. Do not assume vertical units or datum when untagged."],
+    "groundTruth": ["unavailable", "Human footprint/road adjustments and shared building IDs are not independent camera or surveyed geometry ground truth."],
+    "preMap": ["officially available", "Dated, source-labeled PRE satellite GeoTIFFs share measured map support with all five installed Hurricane Ian drone surveys. Their 39 multi-date map observations are also available as jointly masked, equal-grid crops. Westpark has only POST captures."],
+    "postMap": ["officially available", "Real georeferenced UAS orthomosaics, with additional crewed and satellite post-event observations for some sites. The orthomosaic is not an original perspective view."],
+    "damage": ["officially available", "Published per-capture building polygons, damage classes and alignment vectors; UAS layers also include road annotations. Counts are building views, not necessarily distinct structures."],
+    "georef": ["officially available", "The native raster CRS and affine locate every tiled capture. The published WGS84 envelope is the UAS geotag extent, not guaranteed valid data at every pixel. Internal polygon residuals do not establish absolute map accuracy."],
+    "movingDrone": ["feasible but missing", "Strong for cross-date, cross-platform map matching and label inspection. To evaluate a moving perspective camera, obtain a time-indexed raw flight, intrinsics, extrinsics, rights, and an independent reference."]
+  },
+  "sources": [
+    "https://huggingface.co/datasets/CRASAR/CRASAR-U-DROIDs/tree/5b7d32ca39ec441edcf79390c04ff61a34763417",
+    "https://huggingface.co/datasets/CRASAR/CRASAR-U-DROIDs/blob/5b7d32ca39ec441edcf79390c04ff61a34763417/statistics.csv",
+    "https://arxiv.org/html/2407.17673v1",
+    "https://arxiv.org/abs/2308.14577"
+  ],
+  "accessRequest": "Draft only, not sent. To the CRASAR-U-DROIDs authors: for the development Hurricane Ian surveys 1002-Kelly-Road, 1002-Palm-Acers.3, and 1001-McGregor-College-Pkwy-South.3, may we obtain the original geotagged photos or video with frame times and survey mapping, EXIF/XMP, calibration, camera estimates, mission logs and CRS/datum or independent checkpoints if retained? Please indicate privacy/redaction requirements, permissions for offline display and redistribution, and which items do not exist. The separate Irma portal is not evidence that the Ian originals are downloadable."
+}

@@ -1,0 +1,29 @@
+.zack{padding:clamp(.65rem,2vw,1.25rem);min-width:0}
+.zack [hidden]{display:none!important}
+.zack header,.zack .z-controls,.zack .z-caption{display:flex;align-items:center;justify-content:space-between;gap:.65rem;flex-wrap:wrap}
+.zack h3{margin:.2rem 0;font-size:clamp(1.15rem,2vw,1.55rem)}
+.zack small{font-size:.69rem;letter-spacing:.12em}
+.zack label{display:grid;gap:.25rem;font-size:.8rem}
+.zack .z-controls{justify-content:flex-start;margin:.85rem 0}
+.zack .z-controls input[type=range]{max-width:7rem}
+.zack .z-stage{position:relative;width:100%;aspect-ratio:2/1;background:repeating-linear-gradient(135deg,#343e44 0 2px,#2b343a 2px 8px);overflow:hidden;border-radius:.35rem}
+.zack .z-stage.z-raw{aspect-ratio:3/2;background:#222b31;max-height:65vh}
+.zack .z-stage img,.zack .z-stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:fill}
+.zack .z-stage.z-raw img{object-fit:contain}
+.zack .z-divider{position:absolute;inset-block:0;width:2px;background:#fff;box-shadow:0 0 0 1px #17212c;pointer-events:none}
+.zack .z-caption{margin-top:.75rem;font-size:.94rem}
+.zack [data-z=legend]{display:flex;align-items:center;flex-wrap:wrap;gap:.4rem;font-size:.77rem}
+.zack [data-z=legend] span{display:inline-flex;align-items:center;gap:.3rem}
+.zack [data-z=legend] i{display:inline-block;width:.75rem;height:.75rem;border-radius:2px}
+.zack [data-z=legend] .z-ramp{width:4rem}
+.zack p,.zack [data-z=values]{font-size:.88rem;line-height:1.55;margin:.5rem 0;overflow-wrap:anywhere}
+.zack details{margin-top:.85rem;border-top:1px solid #82909766;padding-top:.7rem}
+.zack details a{display:inline-block;margin:.3rem .8rem .3rem 0}
+.zack canvas{cursor:crosshair}
+.zack canvas:focus-visible{outline:3px solid #ffd34e;outline-offset:-3px}
+.zack [data-z=probe]{display:block;font-size:.84rem;line-height:1.5;font-variant-numeric:tabular-nums}
+.zack .z-stage:focus-visible{outline:3px solid #f0bb50;outline-offset:2px}
+.zack figure{margin:.6rem 0;display:flex;align-items:center;gap:.8rem;flex-wrap:wrap}
+.zack figure svg{background:#23303b;width:190px;max-width:100%;border-radius:.3rem}
+.zack figcaption{font-size:.82rem;max-width:30em}
+.zack [data-z=pilot] img{display:block;width:min(100%,800px);height:auto}

@@ -1,0 +1,49 @@
+{
+  "items": {
+    "sequence": [
+      "officially available",
+      "16 unaltered JPEGs from 5,475 released, ordered by camera clock within each date; not video."
+    ],
+    "intrinsics": [
+      "feasible but missing",
+      "Native FC6310 sensor model, 8.8 mm nominal focal length, EXIF resolution; no released verified optimized K/distortion in indexed archives."
+    ],
+    "poses": [
+      "feasible but missing",
+      "Per-image EXIF GNSS plus gimbal and aircraft Euler angles are officially available as DJI telemetry. Calibrated per-frame extrinsics, camera-to-body transforms and independently validated 6-DoF poses are not released."
+    ],
+    "geometry": [
+      "officially available",
+      "Three native DEMs, hillshades, sparse tie-point XYZ, per-axis precision and full symmetric 3×3 position covariance."
+    ],
+    "groundTruth": [
+      "unavailable",
+      "No independent per-camera position/orientation or landmark truth. Published checkpoints transferred from 2014 aerial mapping test survey geometry, not camera poses."
+    ],
+    "preMap": [
+      "officially available",
+      "5 August 2017 georeferenced orthomosaic and DEM, before flood."
+    ],
+    "postMap": [
+      "officially available",
+      "8 August orthomosaic and DEM; additional during-flood coverage on 6 August."
+    ],
+    "damage": [
+      "unavailable",
+      "River extents, geomorphological units and mass movements are mapped; no building damage/damage severity annotation."
+    ],
+    "georef": [
+      "officially available",
+      "GeoTIFF source and worldfiles: WGS 84 / UTM zone 27N; photographs have WGS 84 GNSS centers, not measured footprints."
+    ],
+    "movingDrone": [
+      "reconstructed",
+      "Three real aligned map epochs plus sampled original queries with telemetry. Image/map development only; no official split, calibrated camera transforms or pose scoring."
+    ]
+  },
+  "sources": [
+    "https://essd.copernicus.org/articles/13/5293/2021/",
+    "https://zenodo.org/records/4495282",
+    "https://zenodo.org/records/4498296"
+  ]
+}

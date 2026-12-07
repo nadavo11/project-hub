@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#10171e">
+  <title>Dataset Explorer · Project Hub</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/temporal.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#workspace">Skip to workspace</a>
+  <header class="mast">
+    <div class="mast-inner">
+      <div class="brand"><svg viewBox="0 0 40 40" width="36" height="36" aria-hidden="true"><rect x="1" y="1" width="38" height="38" rx="10" fill="#183831" stroke="#376152"/><g fill="none" stroke="#86edc7" stroke-width="1.5" stroke-linejoin="round"><path d="m7 23 8-11 6 8 5-7 7 11"/><path d="m7 27 8-8 6 7 5-6 7 7"/><path d="m7 30 8-4 6 4 5-4 7 4"/></g></svg><div><strong>Dataset Explorer</strong><small>Project Hub <span>/</span> Research atlas</small></div></div>
+      <div id="inventory-status" role="status">Loading collection…</div>
+    </div>
+    <div class="policy-row" id="browse-policy">
+      <div><strong>Development browsing only</strong><span>Held-out test scenes are hidden. Local development is not an official training split.</span> <a href="/splits/index.html">Split protocols ↗</a></div>
+      <label>Browse split <select id="browse-split"><option value="both">Train + local development + validation</option><option value="train">Train + local development</option><option value="val">Validation</option></select></label>
+    </div>
+    <nav aria-label="Main sections" id="navigation">
+      <a href="#gallery" data-page="gallery"><span>01</span> Dataset Gallery</a>
+      <a href="#explorer" data-page="explorer"><span>02</span> Dataset Explorer</a>
+      <a href="#comparison" data-page="comparison"><span>03</span> Disaster Comparison</a>
+      <a href="#geometry" data-page="geometry"><span>04</span> Geometry Explorer</a>
+      <a href="#relevance" data-page="relevance"><span>05</span> Localization Relevance</a>
+      <a href="#temporal" data-page="temporal"><span>06</span> Temporal Imagery</a>
+      <a href="#overlap" data-page="overlap"><span>07</span> Geographic Overlap</a>
+    </nav>
+  </header>
+  <main id="workspace" tabindex="-1">
+    <section id="gallery" aria-labelledby="gallery-title">
+      <div class="section-heading"><div class="overline">01 <i></i> Collection overview</div>
+        <h1 id="gallery-title">Dataset Gallery</h1>
+        <p>Explore what survives a disaster through paired imagery, aerial maps and 3D point clouds.</p>
+        <p class="gallery-map-link"><a href="#overlap">Compare Hurricane Ian scene extents on the map →</a></p>
+      </div>
+      <div class="dataset-grid" id="dataset-cards" aria-label="Dataset introductions"></div>
+      <div class="subheading"><div><div class="overline">Temporal collections · installed</div><h2>Imagery across acquisition dates</h2></div><span class="note" id="temporal-note" role="status"></span></div>
+      <div class="dataset-grid" id="temporal-cards" aria-label="Temporal collections"></div>
+      <div class="subheading"><div><div class="overline">Reference entries · not yet imported</div><h2>Temporal and localization datasets</h2></div><span class="note">Described from source documentation. Entries marked unavailable have no accessible imagery.</span></div>
+      <div class="dataset-grid" id="reference-datasets" aria-label="Reference dataset introductions"></div>
+      <div class="subheading"><div><div class="overline">Eligible records</div><h2>Scene index</h2></div><span class="note" id="index-count" role="status"></span></div>
+      <div id="gallery-controls"></div><div id="scene-index" class="scene-grid"></div>
+      <div id="more-scenes"></div>
+      <details class="shell-details" data-memory="gallery-guide"><summary>Reading the collection</summary><dl class="guide">
+        <dt>What am I seeing?</dt><dd>Each record points to an imported scene. The dataset cover uses an available scene preview, not a composite across events.</dd>
+        <dt>Where did it come from?</dt><dd>Scene IDs, locations and previews come from records approved for browsing under each dataset’s split protocol. The dataset notes link to the source.</dd>
+        <dt>Why does it matter?</dt><dd>Compare the same kind of evidence before deciding whether a historical reference might still be useful.</dd>
+        <dt>What could go wrong?</dt><dd>Imported coverage can be a subset of a release. An absent field is unknown, not zero. A thumbnail is not a registered comparison.</dd>
+      </dl></details>
+    </section>
+    <section id="inspection" hidden aria-labelledby="inspect-title">
+      <div class="section-heading"><div class="overline" id="inspect-kicker"></div><h1 id="inspect-title"></h1><p id="inspect-intro"></p></div>
+      <div id="mode-tools"></div>
+      <div class="scene-toolbar"><label>Dataset<select id="pick-dataset"></select></label><label>Scene<select id="pick-scene"></select></label><button type="button" id="view-save"></button></div>
+      <div id="selected-context" class="scene-context"></div>
+      <div id="collection-access"></div>
+      <div id="viewer"></div>
+      <div id="collection-readiness"></div>
+      <div id="coverage"></div>
+      <details class="shell-details" data-memory="scene-guide"><summary>Scene record &amp; interpretation</summary><div id="scene-guide"></div></details>
+    </section>
+    <section id="overlap" hidden aria-labelledby="overlap-title">
+      <div class="section-heading"><div class="overline">07 <i></i> Geographic evidence</div><h1 id="overlap-title">Geographic Overlap</h1><p>Which observations cover the same place? Inspect source-reported extents, then open the viewers to check the actual imagery, geometry and labels.</p></div>
+      <div id="overlap-root"></div>
+    </section>
+    <section id="temporal" hidden aria-labelledby="temporal-title">
+      <div class="section-heading"><div class="overline">06 <i></i> Acquisition dates</div><h1 id="temporal-title">Temporal Imagery</h1><p>Compare real frames of one scene across dates: side by side, swipe, flicker or time-lapse, with footprints, exact dates and landmark-probing results when available. Train and validation scenes only.</p></div>
+      <div id="temporal-root"></div>
+    </section>
+    <section id="relevance" hidden aria-labelledby="relevance-title">
+      <div class="section-heading"><div class="overline">05 <i></i> Research design</div><h1 id="relevance-title">Localization Relevance</h1><p>Distinguish evidence for a research question from the ground truth needed to evaluate it.</p></div>
+      <p><a class="shell-btn" href="/splits/index.html">Train, validation &amp; test: protocols and overlap audit →</a></p>
+      <div id="research-briefs" class="brief-grid"></div>
+      <div class="subheading"><div><div class="overline">Source and local evidence</div><h2>MovingDrone readiness matrix</h2></div></div>
+      <p class="note matrix-note">Open a cell for its qualification. A release claim does not establish that an artifact is installed, calibrated or independently verified.</p>
+      <div id="readiness-matrix"></div>
+      <div class="subheading"><div><div class="overline">Legacy release audit · xBD, CRASAR, 3DAeroRelief</div><h2>Dataset comparison matrix</h2></div></div>
+      <p class="note matrix-note">Open any status for its evidence. Release coverage can differ from the local subset. Map registration alone does not establish 6-DoF pose ground truth.</p>
+      <div id="matrix"></div>
+      <details class="shell-details" data-memory="matrix-guide"><summary>How to interpret the evidence</summary><dl class="guide">
+        <dt>What am I seeing?</dt><dd>Evidence for each capability, not a ranking of datasets. Read each qualification before using a modality.</dd>
+        <dt>Where did it come from?</dt><dd>The release audit compares source documentation with downloaded artifacts. Dataset notes identify provenance and limits.</dd>
+        <dt>Why does it matter?</dt><dd>Image overlap can support change inspection; quantitative pose evaluation additionally requires calibrated queries, coordinate conventions and independently verified poses.</dd>
+        <dt>What could go wrong?</dt><dd>Map registration is not a camera pose. A reconstruction is not independent pose truth. Damage annotations do not measure matching accuracy.</dd>
+      </dl></details>
+    </section>
+    <noscript>This explorer requires JavaScript to read the scene manifests and open dataset viewers.</noscript>
+  </main>
+  <footer class="shell-footer"><span>Project Hub <b>/</b> Dataset Explorer</span><span>Dataset exploration · No model inference</span></footer>
+</body>
+</html>

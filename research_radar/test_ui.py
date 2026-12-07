@@ -95,6 +95,7 @@ class ResearchRadarBrowserTests(unittest.TestCase):
             ],
         })
         self.open(campaign, "validation")
+        self.page.get_by_text("Protocol, evidence & resource use", exact=True).click()
         link = self.page.get_by_role("link", name="Open PointMatch review", exact=False)
         expect(link).to_have_attribute("href", url)
         expect(link).to_have_attribute("rel", "noopener noreferrer")
@@ -415,6 +416,7 @@ class ResearchRadarBrowserTests(unittest.TestCase):
         self.page.get_by_role("button", name="Compare candidates").click()
         expect(self.page.locator(".compare-grid > .panel")).to_have_count(3)
         self.page.locator('[data-view="validation"]').click()
+        self.page.get_by_text("Inspect 1 case", exact=True).click()
         expect(self.page.get_by_text("Abstract location retained", exact=True)).to_be_visible()
         self.page.get_by_text("Inspect full validation record", exact=True).click()
         expect(self.page.locator("pre").filter(has_text="Generic fallback retained")).to_be_visible()
@@ -608,10 +610,113 @@ class ResearchRadarBrowserTests(unittest.TestCase):
         self.page.set_viewport_size({"width": 390, "height": 844})
         self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 391)
         self.page.locator('nav [data-view="validation"]').click()
-        expect(self.page.locator('.validation-row[aria-pressed="true"]')).to_have_attribute("data-id", "pilot-go-no-go")
-        self.page.locator('[data-action="inspect-validation"][data-id="historical-cutoff"]').click()
+        expect(self.page.get_by_label("Saved study")).to_have_value("pilot-go-no-go")
+        self.page.get_by_label("Saved study").select_option("historical-cutoff")
         self.refresh()
-        expect(self.page.locator('.validation-row[aria-pressed="true"]')).to_have_attribute("data-id", "historical-cutoff")
+        expect(self.page.get_by_label("Saved study")).to_have_value("historical-cutoff")
+
+    def test_evidence_first_results_preserve_outcomes_and_do_not_execute(self):
+        c = self.create_campaign("Synthetic pose study")
+        cid = c["id"]
+        review_url = "http://127.0.0.1:8013/?pair=fixture-only#annotations"
+        self.store.put(cid, "validations", {
+            "id": "pilot-go-no-go", "title": "Earlier synthetic pilot", "verdict": "ITERATE",
+            "observed": 0, "limitations": ["Fixture only"],
+        })
+        self.store.put(cid, "validations", {
+            "id": "pose-fixture", "title": "Synthetic pose outcomes, not research evidence",
+            "verdict": "ITERATE", "expected": "Fixture horizontal error criterion",
+            "observed": {
+                "cohort_size": 3, "scene_count": 2, "correspondence_accuracy": None,
+                "correspondence_status": "BLOCKED: fixture landmarks missing",
+                "prospective_scene_validation": "BLOCKED: fixture scenes already inspected",
+                "solver_comparison": {
+                    "p3p": {"accurate_accepted": 1, "inaccurate_accepted": 1, "no_pose": 1,
+                            "errors_m": {"zero": 0, "wrong": 120, "failure": None}},
+                    "epnp": {"accurate_accepted": 0, "inaccurate_accepted": 1, "no_pose": 2,
+                             "errors_m": {"zero": None, "wrong": None, "failure": 12}},
+                },
+                "fixed_checks": {
+                    "accept_all": {"counts": {"inaccurate_rejected": 0, "accurate_retained": 1,
+                                             "inaccurate_retained": 1, "abstained": 0}},
+                    "reject_all": {"counts": {"inaccurate_rejected": 1, "accurate_retained": 0,
+                                             "inaccurate_retained": 0, "abstained": 0}},
+                },
+                "scene_folds": {"epnp_disagreement_m": {"folds": [{
+                    "heldout_scene": "Fixture scene", "threshold": None,
+                    "training_accurate_accepted": 0, "unavailable_reason": "No accurate training example",
+                }]}},
+                "cpu_seconds": None, "gpu_hours": 0, "new_inferences": 0,
+            },
+            "cases": [
+                {"title": "zero", "expected": "Fixture threshold: horizontal error <=10 m",
+                 "observed": {"p3p": 0, "epnp": None}, "evidence": {"url": review_url, "label": "Review fixture"}},
+                {"title": "wrong", "observed": {"p3p": 120}},
+                {"title": "failure", "observed": {"p3p": None, "epnp": 12}},
+            ],
+            "limitations": ["Synthetic fixture, not empirical findings"],
+        })
+        self.store.put(cid, "decisions", {"id": "linked-fixture", "validation_id": "pose-fixture"})
+        posts = []
+        self.page.on("request", lambda r: posts.append(r.url) if r.method == "POST" else None)
+        self.open(c)
+        expect(self.page.get_by_role("heading", name="Accepted poses can still be wrong.")).to_be_visible()
+        expect(self.page.locator(".evidence-metrics")).to_contain_text("1 / 2")
+        expect(self.page.get_by_text("Unmeasured", exact=True)).to_be_visible()
+        expect(self.page.locator("#campaign-operations")).not_to_have_attribute("open", "")
+        self.page.get_by_role("button", name="Review image pairs", exact=True).click()
+        expect(self.page.get_by_label("Saved study")).to_have_value("pose-fixture")
+        expect(self.page.locator("#validation-cases")).to_have_attribute("open", "")
+        rows = self.page.locator(".case-results tbody tr")
+        expect(rows.nth(0)).to_contain_text("0.00")
+        expect(rows.nth(0)).to_contain_text("No accepted pose")
+        expect(rows.nth(1)).to_contain_text("Not recorded")
+        expect(self.page.get_by_role("link", name="Review fixture")).to_have_attribute("href", review_url)
+        expect(self.page.locator(".case-id")).to_have_text(["zero", "wrong", "failure"])
+        self.assertIn("validation=pose-fixture", self.page.url)
+        self.page.reload()
+        expect(self.page.get_by_label("Saved study")).to_have_value("pose-fixture")
+        expect(self.page.locator("#validation-cases")).not_to_have_attribute("open", "")
+        summary = self.page.locator("#study-pose-fixture-cases")
+        summary.focus()
+        self.page.keyboard.press("Enter")
+        self.refresh()
+        expect(self.page.locator("#validation-cases")).to_have_attribute("open", "")
+        self.page.get_by_text("Compare pose-rejection checks", exact=True).click()
+        checks = self.page.get_by_role("region", name="Fixed pose rejection checks")
+        expect(checks.locator("tbody tr").nth(0)).to_contain_text("0 / 1")
+        expect(checks.locator("tbody tr").nth(1)).to_contain_text("0 / 1")
+        self.page.get_by_text("Inspect scene-held-out calibration · retrospective", exact=True).click()
+        expect(self.page.get_by_text("No accurate training example", exact=True)).to_be_visible()
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 391)
+        table = self.page.get_by_role("region", name="Per-pair position errors")
+        table.evaluate("el => el.scrollLeft = 100")
+        self.refresh()
+        expect(self.page.locator("#validation-cases")).to_have_attribute("open", "")
+        self.assertEqual(table.evaluate("el => el.scrollLeft"), 100)
+        self.page.get_by_label("Saved study").select_option("pilot-go-no-go")
+        expect(self.page.locator("#workspace").get_by_text("0", exact=True)).to_be_visible()
+        self.page.get_by_label("Saved study").select_option("pose-fixture")
+        expect(self.page.locator("#validation-cases")).not_to_have_attribute("open", "")
+        self.assertEqual(posts, [])
+        self.assertEqual(self.store.state(cid)["jobs"], [])
+        self.page.locator('nav [data-view="observatory"]').click()
+        self.store.control(cid, "start")
+        self.refresh()
+        expect(self.page.locator(".page-heading").get_by_role("button", name="Pause")).to_be_visible()
+        expect(self.page.locator(".page-heading").get_by_role("button", name="Cancel")).to_be_visible()
+
+    def test_results_empty_state_and_campaign_switch_do_not_reuse_evidence(self):
+        c = self.seed_scientific_fixtures()
+        empty_campaign = self.create_campaign("Empty synthetic campaign")
+        self.open(c, "validation")
+        expect(self.page.get_by_label("Saved study")).to_have_value("validation-fixture")
+        self.page.get_by_text("Inspect full validation record", exact=True).click()
+        self.page.locator("#campaign-select").select_option(empty_campaign["id"])
+        expect(self.page.get_by_role("heading", name="No validation evidence available")).to_be_visible()
+        self.assertNotIn("validation=", self.page.url)
+        expect(self.page.get_by_text("Generic fallback retained", exact=False)).to_have_count(0)
 
     def test_p1_method_landscape_uses_actual_families_and_opens_evidence(self):
         c = self.seed_scientific_fixtures()

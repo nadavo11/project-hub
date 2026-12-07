@@ -1,0 +1,27 @@
+{
+  "items": {
+    "sequence": ["officially available", "RESTRICTED, none installed. CDRP lists photos/videos per mission, including Goodland Mapping (695 photos) and Goodland Water Tank and Repump (59 photos, 2 videos). An index row is not an image or an ordered sequence."],
+    "intrinsics": ["feasible but missing", "DJI/Mavic Pro is listed for both Goodland missions. Model name is not calibration; request original EXIF, camera calibration, distortion and crop settings."],
+    "poses": ["feasible but missing", "No frame poses, coordinate conventions or synchronized flight logs in the public overview. If approved, image overlap and survey control would need checking for SfM."],
+    "geometry": ["feasible but missing", "Goodland Mapping is flagged photogrammetric. No public DSM, point cloud, mesh, scale or checkpoint residuals verified. A product flag is not a metric reconstruction."],
+    "groundTruth": ["unavailable", "The public table contains no independent geometric reference or validated frame correspondences."],
+    "preMap": ["unavailable", "No registered pre-Irma orthophoto released with the public mission table."],
+    "postMap": ["feasible but missing", "Response maps were produced. Goodland has an official web-map item preview; the underlying ArcGIS item data returned subscription disabled. Neither a preview nor the product flag establishes raster access."],
+    "damage": ["unavailable", "Mission objectives include property damage assessment; no per-object or per-pixel damage labels were publicly supplied."],
+    "georef": ["officially available", "94 of 150 public records have an explicit mission latitude/longitude (59 unique pairs). The map shows those points; no per-image footprint, position uncertainty, datum, frame GPS or cross-scene bounds were verified."],
+    "movingDrone": ["unavailable", "No local frames, calibration, poses, map registration or independent geometric truth. A mission inventory or map thumbnail cannot support MovingDrone evaluation."]
+  },
+  "blocker": "CDRP explicitly withholds source image/video links from its public overview. The access form requires affiliation, purpose and CAPTCHA; no account or request was submitted. The archive permits scientific and technology-transfer purposes only. Local imagery scenes: 0.",
+  "accessRequest": "DRAFT — not sent. To David Merrick, Director, FSU Center for Disaster Risk Policy (dmerrick@em.fsu.edu), via the official Request Access form. Subject: Hurricane Irma UAS Dataset, NSF 1762137 — bounded scientific localization study. [Name, title, institution, country and email to be supplied by requester.] May we obtain 09122017_GoodlandMapping_Goodland (695 original stills, ordered filenames/timestamps, and its photogrammetric products) and 09122017_GoodlandWaterTankAndRepump_Goodland (59 original stills and two native video files)? If available, please include flight logs, frame-to-time synchronization, camera intrinsics/distortion, camera-to-body transform, coordinate systems, GCP/checkpoint coordinates and uncertainties, orthophoto/DSM, surveyed damage labels and any registered pre-event map. We propose a small development-only comparison of stable landmarks, not a public mirror. Please specify required redactions, citation, allowed local evaluation and whether derivatives, previews or source frames may be displayed or redistributed; approval for download will not be treated as approval to publish.",
+  "sources": [
+    "https://cdrp.crasar.org/",
+    "https://cdrp.crasar.org/dataset-overview/",
+    "https://cdrp.crasar.org/about-this-data/",
+    "https://cdrp.crasar.org/request-access/",
+    "https://em.fsu.edu/faculty-staff.php",
+    "https://hrail.crasar.org/cdrp-irma-uas-data/",
+    "https://crasar.org/update-on-hurricane-irma-uas-started-with-search-and-rescue-missions-now-restoration-with-over-100-critical-infrastructure-targets-flown-so-far/",
+    "https://www.arcgis.com/home/item.html?id=4bd83bc358e74c5aa5c53c82bb9d5cf6",
+    "https://www.arcgis.com/sharing/rest/content/items/4bd83bc358e74c5aa5c53c82bb9d5cf6/info/thumbnail/ago_downloaded.png"
+  ]
+}

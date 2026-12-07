@@ -1,0 +1,28 @@
+{
+  "name": "SoftCache | staleness versus downstream damage",
+  "field": "Training-free diffusion and flow-matching acceleration",
+  "config": {
+    "question": "Does SoftCache's observable staleness predict downstream damage, and is any failure a distinct, actionable opportunity beyond existing caching and numerical methods?",
+    "venues": ["ICLR", "NeurIPS", "ICML"],
+    "queries": [],
+    "max_papers": 20,
+    "max_requests": 65,
+    "time_budget_seconds": 3600,
+    "compute_budget_hours": 1,
+    "api_budget_usd": 0,
+    "agent_enabled": false,
+    "agent_timeout_seconds": 600,
+    "constraints": [
+      "Reconstruct SoftCache from the actual original paper, supplementary materials and pinned official code before proposing a direction.",
+      "Prioritize staleness versus downstream damage. Consider at most two hypotheses after mechanism-level investigation.",
+      "Reuse preserved prior-art sources but verify decisive claims against primary methods and experiments, not prior AI summaries.",
+      "Real pretrained-model evidence only; do not substitute synthetic toy systems for an unavailable real-model pilot.",
+      "At most one GPU-hour on already available idle hardware. Do not interrupt existing work, purchase compute or exceed the budget.",
+      "Verify supported weights, dependencies, reference implementation and a small established baseline before interventions.",
+      "Preserve original sources and isolate all research artifacts. No source/manuscript/rebuttal edits.",
+      "Distinguish local feature error, vector-field error, trajectory deviation, final discrepancy and perceptual quality.",
+      "Fresh adversarial novelty and final evaluation; no novelty proof from missing search results, no internal proposals as published prior art.",
+      "If real-model execution is blocked, verify and preserve the experiment and report the blocker; do not claim empirical GO."
+    ]
+  }
+}

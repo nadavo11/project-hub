@@ -22,6 +22,14 @@ def unused_port():
 
 
 class LifecycleTests(unittest.TestCase):
+    def test_georefer_launcher_uses_dedicated_app_without_model_setup(self):
+        launcher = Launcher()
+        app = launcher.apps["georefer"]
+        self.assertEqual(app.port, 8016)
+        self.assertEqual(app.signature, {"status": "ok", "project": "georefer"})
+        self.assertEqual(app.setup_commands(), [])
+        self.assertEqual(app.start_command(), ["bash", str(app.project / "launch.sh")])
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
@@ -567,11 +575,159 @@ class HTTPTests(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
         self.assertIsNone(app.process)
 
+    def test_orthotrack_opens_dedicated_workspace_without_changing_health_url(self):
+        app = self.launcher.apps["orthotrack"]
+        with patch.object(app, "healthy", return_value=True):
+            status, body = self.request(
+                "/api/projects/orthotrack/launch", "POST",
+                {"Origin": f"http://{self.host}"},
+            )
+            self.assertEqual(app.status()["url"], "http://127.0.0.1:8011/orthotrack")
+        self.assertEqual(status, 202)
+        self.assertEqual(json.loads(body)["url"], "http://127.0.0.1:8011/orthotrack")
+        self.assertEqual(app.url + app.health_path, "http://127.0.0.1:8011/api/health")
+        self.assertIsNone(app.process)
+        status, body = self.request("/api/project-registry")
+        self.assertEqual(status, 200)
+        self.assertIn("orthotrack", {p["id"] for p in json.loads(body)["projects"]})
+
+    def test_roma_failure_atlas_is_separate_from_existing_matching_and_tracking(self):
+        app = self.launcher.apps["roma-v2"]
+        with patch.object(app, "healthy", return_value=True):
+            status, body = self.request(
+                "/api/projects/roma-v2/launch", "POST",
+                {"Origin": f"http://{self.host}"},
+            )
+        self.assertEqual(status, 202)
+        self.assertEqual(json.loads(body)["url"], "http://127.0.0.1:8014/")
+        self.assertIsNone(app.process)
+        self.assertEqual(self.launcher.apps["pointmatching"].port, 8013)
+        self.assertEqual(self.launcher.apps["orthotrack"].port, 8011)
+        status, body = self.request("/api/project-registry")
+        self.assertEqual(status, 200)
+        self.assertIn("roma-v2", {p["id"] for p in json.loads(body)["projects"]})
+
+    def test_roma_failure_atlas_launch_starts_only_its_own_service(self):
+        app = self.launcher.apps["roma-v2"]
+        with (
+            patch.object(app, "healthy", side_effect=[False, True]),
+            patch.object(app, "port_busy", return_value=False),
+            patch("server.subprocess.run") as run,
+        ):
+            app.launch()
+            app.worker.join(3)
+            self.assertEqual(app.state, "ready")
+            self.assertEqual(
+                run.call_args.args[0],
+                ["systemctl", "--user", "start", "roma-v2-atlas.service"],
+            )
+            app.close()
+            self.assertEqual(run.call_count, 1)
+
+    def test_temporal_survival_card_opens_only_its_local_app(self):
+        app = self.launcher.apps["temporal-survival"]
+        self.assertEqual(app.project, Path.home() / "pointmatch-atlas/temporal_survival")
+        self.assertEqual(app.setup_commands(), [])
+        self.assertEqual(app.start_command(), ["python3", "serve.py", "--port", "8036"])
+        with patch.object(app, "healthy", return_value=True):
+            status, body = self.request(
+                "/api/projects/temporal-survival/launch", "POST",
+                {"Origin": f"http://{self.host}"},
+            )
+        self.assertEqual(status, 202)
+        self.assertEqual(json.loads(body)["url"], "http://127.0.0.1:8036/")
+        self.assertIsNone(app.process)
+        _, body = self.request("/api/project-registry")
+        self.assertIn({"id": "temporal-survival", "name": app.name}, json.loads(body)["projects"])
+
+    def test_pointing_atlas_has_independent_service_and_registry(self):
+        app = self.launcher.apps["pointing-atlas"]
+        with (
+            patch.object(app, "healthy", side_effect=[False, True]),
+            patch.object(app, "port_busy", return_value=False),
+            patch("server.subprocess.run") as run,
+        ):
+            app.launch()
+            app.worker.join(3)
+            self.assertEqual(app.state, "ready")
+            self.assertEqual(run.call_args.args[0],
+                             ["systemctl", "--user", "start", "pointing-atlas.service"])
+            app.close()
+            self.assertEqual(run.call_count, 1)
+        self.assertEqual(app.url, "http://127.0.0.1:8015/")
+        self.assertEqual(self.launcher.apps["pointmatching"].port, 8013)
+        self.assertEqual(self.launcher.apps["roma-v2"].port, 8014)
+        self.assertEqual(self.launcher.apps["orthotrack"].port, 8011)
+        status, body = self.request("/api/project-registry")
+        self.assertEqual(status, 200)
+        self.assertIn("pointing-atlas", {p["id"] for p in json.loads(body)["projects"]})
+
+    def test_orthotrack_start_reuses_service_and_close_leaves_it_running(self):
+        app = self.launcher.apps["orthotrack"]
+        with (
+            patch.object(app, "healthy", side_effect=[False, True]),
+            patch.object(app, "port_busy", return_value=False),
+            patch("server.subprocess.run") as run,
+        ):
+            app.launch()
+            app.worker.join(3)
+            self.assertEqual(app.state, "ready")
+            self.assertEqual(
+                run.call_args.args[0],
+                ["systemctl", "--user", "start", "atlas-orthotrack.service"],
+            )
+            app.close()
+            self.assertEqual(run.call_count, 1)
+        self.assertIsNone(app.process)
+
+    def test_aerial_and_legacy_launch_share_backend_without_combined_card(self):
+        app = self.launcher.apps["aerial"]
+        with patch.object(app, "healthy", return_value=True):
+            for project_id in ("aerial", "localization"):
+                with self.subTest(project_id=project_id):
+                    status, body = self.request(
+                        f"/api/projects/{project_id}/launch", "POST",
+                        {"Origin": f"http://{self.host}"},
+                    )
+                    self.assertEqual(status, 202)
+                    self.assertEqual(json.loads(body)["url"], "http://127.0.0.1:8011/aerial")
+            self.assertEqual(app.status()["url"], "http://127.0.0.1:8011/aerial")
+            status, body = self.request("/api/projects")
+        self.assertEqual(status, 200)
+        ids = {p["id"] for p in json.loads(body)["projects"]}
+        self.assertTrue({"orthotrack", "aerial", "crossview"} <= ids)
+        self.assertNotIn("localization", ids)
+        self.assertEqual(app.url + app.health_path, "http://127.0.0.1:8011/api/health")
+        self.assertIsNone(app.process)
+        status, body = self.request("/api/project-registry")
+        self.assertEqual(status, 200)
+        self.assertTrue({"orthotrack", "aerial", "localization"} <= {
+            p["id"] for p in json.loads(body)["projects"]
+        })
+
+    def test_aerial_start_reuses_orthotrack_service_and_close_leaves_it_running(self):
+        app = self.launcher.apps["aerial"]
+        with (
+            patch.object(app, "healthy", side_effect=[False, True]),
+            patch.object(app, "port_busy", return_value=False),
+            patch("server.subprocess.run") as run,
+        ):
+            app.launch()
+            app.worker.join(3)
+            self.assertEqual(app.state, "ready")
+            self.assertEqual(
+                run.call_args.args[0],
+                ["systemctl", "--user", "start", "atlas-orthotrack.service"],
+            )
+            app.close()
+            self.assertEqual(run.call_count, 1)
+        self.assertIsNone(app.process)
+
     def test_missing_prior_art_reports_unavailable(self):
         self.prior.unlink()
         with (
             patch.object(
-                self.launcher.apps["localization"], "healthy", return_value=False
+                self.launcher.apps["aerial"], "healthy", return_value=False
             ),
             patch.object(
                 self.launcher.apps["video-agents"], "healthy", return_value=False
@@ -582,7 +738,9 @@ class HTTPTests(unittest.TestCase):
         ):
             status, body = self.request("/api/projects")
         self.assertEqual(status, 200)
-        project = json.loads(body)["projects"][0]
+        project = next(
+            p for p in json.loads(body)["projects"] if p["id"] == "prior-art"
+        )
         self.assertEqual(project["state"], "unavailable")
         status, _ = self.request(
             "/api/projects/prior-art/launch",
@@ -679,6 +837,169 @@ class HTTPTests(unittest.TestCase):
             status, _ = self.request("/api/workspace/snapshot")
         self.assertEqual(status, 200)
         applied.assert_not_called()
+
+    def test_log_store_validates_lineage_urls_and_assets(self):
+        from log import LogStore
+        store = LogStore(self.root / "log.json", self.root / "log-assets")
+        base = store.create({"title": "Baseline", "kind": "result", "actor": "a"})
+        child = store.create({"title": "Tweak", "kind": "change", "parents": ["log#1"], "actor": "a"})
+        bad = [
+            ({"title": "x", "parents": [99]}, "does not exist"),
+            ({"title": "x", "parents": [{"number": 1, "relation": "likes"}]}, "relation"),
+            ({"title": "x", "prior_art": [{"title": "p", "url": "javascript:alert(1)"}]}, "http"),
+            ({"title": "x", "diagrams": [{"format": "image", "path": "../log.json"}]}, "inside"),
+            ({"title": "x", "diagrams": [{"format": "image", "path": str(self.root / "a.png")}]}, "inside"),
+            ({"title": "x", "diagrams": [{"format": "image", "path": "evil.html"}]}, "inside"),
+            ({"title": "x", "artifacts": ["relative/path"]}, "absolute"),
+            ({"title": "x", "kind": "vibes"}, "kind"),
+        ]
+        for body, message in bad:
+            with self.assertRaises(ValueError) as caught:
+                store.create({**body, "actor": "a"})
+            self.assertIn(message, str(caught.exception), body)
+        with self.assertRaisesRegex(ValueError, "cycle"):
+            store.update(base["number"], {"parents": [child["number"]], "actor": "a"})
+        with self.assertRaisesRegex(ValueError, "own parent"):
+            store.update(child["number"], {"parents": [child["number"]], "actor": "a"})
+        with self.assertRaisesRegex(ValueError, "build on it"):
+            store.delete(base["number"])
+        (self.root / "log-assets").mkdir(exist_ok=True)
+        (self.root / "log-assets/flow.svg").write_text("<svg/>")
+        entry = store.create({"title": "With image", "diagrams": [{"format": "image", "path": "flow.svg"}], "body_md": "**m**", "actor": "a"})
+        self.assertEqual((entry["diagrams"][0]["path"], entry["body"]), ("flow.svg", "**m**"))
+
+    def test_log_history_conflict_and_supersedes(self):
+        from log import LogConflict, LogStore
+        store = LogStore(self.root / "log.json")
+        old = store.create({"title": "v1", "summary": "first", "status": "done", "actor": "a"})
+        updated = store.update(old["number"], {"summary": "second", "rev": old["rev"], "actor": "b"})
+        self.assertEqual(updated["history"][-1]["previous"], {"summary": "first"})
+        with self.assertRaises(LogConflict):
+            store.update(old["number"], {"summary": "third", "rev": old["rev"], "actor": "b"})
+        new = store.create({"title": "v2", "parents": [{"number": old["number"], "relation": "supersedes"}], "actor": "a"})
+        self.assertEqual((store.get(old["number"])["status"], store.get(old["number"])["evidence"]), ("done", "superseded"))
+        reloaded = LogStore(self.root / "log.json")
+        self.assertEqual(sorted(e["number"] for e in reloaded.list()), [old["number"], new["number"]])
+        self.assertEqual(reloaded.get(old["number"])["summary"], "second")
+
+    def test_log_blocks_apply_with_keys_and_report_errors(self):
+        from log import LogStore, parse_log_blocks, wants_log_reminder
+        store = LogStore(self.root / "log.json")
+        reply = (
+            'Built it.\n```log-json\n{"entries": ['
+            '{"key": "a", "title": "Pipeline A", "kind": "pipeline", "results": [{"title": "R", "columns": ["m", "v"], "rows": [["auc", "0.770"]]}]},'
+            '{"title": "Tweak of A", "kind": "change", "parents": [{"key": "a", "relation": "modifies"}]},'
+            '{"title": "Bad", "parents": [42]}]}\n```'
+        )
+        self.assertEqual(len(parse_log_blocks(reply)[0]), 3)
+        applied, errors = store.apply_agent_report(reply, "agent-1", thread=5, project="")
+        self.assertEqual(applied, ["created log#1", "created log#2"])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("log#42 does not exist", errors[0])
+        self.assertEqual(store.get(2)["parents"], [{"number": 1, "relation": "modifies", "block": "", "title": "Pipeline A", "kind": "method"}])
+        self.assertEqual((store.get(1)["kind"], store.get(2)["kind"]), ("method", "intervention"))
+        self.assertEqual(store.get(1)["results"][0]["rows"], [["auc", "0.770"]])
+        self.assertEqual(store.get(1)["thread"], 5)
+        applied, _ = store.apply_agent_report('```log-json\n{"number": 1, "status": "abandoned"}\n```', "agent-1")
+        self.assertEqual((applied, store.get(1)["status"]), (["updated log#1"], "abandoned"))
+        self.assertFalse(wants_log_reminder("x\nLOG: none (chat only)"))
+        self.assertTrue(wants_log_reminder("Built a pipeline."))
+
+    def test_log_method_structure_targets_and_legacy_upgrade(self):
+        import json
+        from log import LogStore, log_guide
+        store = LogStore(self.root / "log.json")
+        method = store.create({
+            "title": "Matcher", "kind": "method", "evidence": "preliminary", "verdict": "continue", "actor": "a",
+            "contract": {"inputs": "Image pair", "outputs": ["Warp"], "success_criteria": ["AUC up"]},
+            "blocks": [{"id": "match", "name": "Coarse match", "origin": "borrowed", "details": "$$s=f^\\top g$$"}],
+            "interventions": [{"id": "I1", "block": "match", "title": "Temperature", "basis": "established"}],
+        })
+        self.assertEqual((method["verdict"], method["contract"]["inputs"]), ("CONTINUE", ["Image pair"]))
+        child = store.create({"title": "Vary temperature", "kind": "experiment", "actor": "a",
+                              "parents": [{"number": method["number"], "relation": "evaluates", "block": "I1"}]})
+        self.assertEqual(store.get(method["number"])["children"][0]["block"], "I1")
+        bad = [
+            ({"parents": [{"number": method["number"], "block": "I9"}]}, "no block"),
+            ({"blocks": [{"id": "a", "name": "A"}, {"id": "a", "name": "B"}]}, "twice"),
+            ({"blocks": [{"id": "a", "name": "A"}], "interventions": [{"id": "I1", "block": "zz", "title": "t"}]}, "not one of"),
+            ({"evidence": "proven"}, "evidence"),
+            ({"verdict": "maybe"}, "verdict"),
+            ({"blocks": [{"id": "1bad", "name": "A"}]}, "start with a letter"),
+        ]
+        for body, message in bad:
+            with self.assertRaises(ValueError) as caught:
+                store.create({"title": "x", "actor": "a", **body})
+            self.assertIn(message, str(caught.exception), body)
+        with self.assertRaisesRegex(ValueError, "targets 'I1'"):
+            store.update(method["number"], {"interventions": [], "actor": "a"})
+        with self.assertRaisesRegex(ValueError, "targets block 'match'"):
+            store.update(method["number"], {"blocks": [], "actor": "a"})
+        self.assertEqual(store.get(child["number"])["parents"][0]["relation"], "evaluates")
+        legacy = self.root / "legacy.json"
+        legacy.write_text(json.dumps({"entries": [{**store.get(child["number"]), "number": 1, "kind": "finding",
+                                                   "status": "superseded", "parents": []}], "next_number": 2}))
+        for key in ("evidence", "blocks", "contract"):
+            data = json.loads(legacy.read_text())
+            del data["entries"][0][key]
+            legacy.write_text(json.dumps(data))
+        old = LogStore(legacy).get(1)
+        self.assertEqual((old["kind"], old["status"], old["evidence"], old["blocks"]), ("insight", "done", "superseded", []))
+        self.assertIn("RESEARCH_LOG_PROTOCOL.md", log_guide("/a", "/b"))
+
+    def test_log_api_crud_conflict_and_agent_sync(self):
+        origin = {"Origin": f"http://{self.host}", "Content-Type": "application/json"}
+        status, body = self.request("/api/log", "POST", origin, json.dumps({"title": "Seed", "kind": "finding", "actor": "Dana"}))
+        self.assertIn(status, (200, 201))
+        entry = json.loads(body)
+        status, _ = self.request("/api/log", "POST", {"Content-Type": "application/json"}, json.dumps({"title": "x"}))
+        self.assertEqual(status, 403)
+        status, body = self.request(f"/api/log/{entry['number']}", "PATCH", origin, json.dumps({"summary": "s", "rev": entry["rev"], "actor": "Dana"}))
+        self.assertEqual(status, 200)
+        status, body = self.request(f"/api/log/{entry['number']}", "PATCH", origin, json.dumps({"summary": "t", "rev": entry["rev"], "actor": "Dana"}))
+        self.assertEqual(status, 409)
+        self.assertEqual(json.loads(body)["current"]["summary"], "s")
+        status, body = self.request("/api/log", "POST", origin, json.dumps({"title": "x", "parents": [77], "actor": "Dana"}))
+        self.assertEqual((status, "log#77" in json.loads(body)["error"]), (400, True))
+        status, body = self.request(f"/api/log/{entry['number']}/comments", "POST", origin, json.dumps({"text": "Looks right", "actor": "Dana"}))
+        self.assertIn(status, (200, 201))
+        reply = '```log-json\n{"title": "From agent", "kind": "result", "parents": ["log#1"]}\n```'
+        agents = self.server.agents
+        rows = [{"id": 9, "thread": 3, "text": reply, "project": "", "session_id": "abcdef123456", "channel": 1}]
+        with (
+            patch.object(agents, "log_reports", return_value=(rows, 9)),
+            patch.object(agents, "note") as note,
+        ):
+            status, body = self.request("/api/log")
+        titles = [e["title"] for e in json.loads(body)["entries"]]
+        self.assertIn("From agent", titles)
+        note.assert_called_once()
+        self.assertIn("created log#2", note.call_args[0][1])
+        self.assertEqual(self.server.log.agent_cursor, 9)
+        self.assertEqual(self.server.log.get(2)["author"], "agent-abcdef12")
+        status, _ = self.request(f"/api/log/{entry['number']}", "DELETE", origin)
+        self.assertEqual(status, 400)
+
+    def test_log_assets_are_contained_and_inert(self):
+        assets = self.root / "log-assets"
+        assets.mkdir()
+        (assets / "flow.svg").write_text("<svg><script>alert(1)</script></svg>")
+        for path in ("/log.js", "/log.css", "/vendor/katex/katex.min.js", "/vendor/katex/fonts/KaTeX_Main-Regular.woff2"):
+            self.assertEqual(self.request(path)[0], 200, path)
+        for path in ("/vendor/katex/LICENSE", "/vendor/katex/../../server.py", "/vendor/katex/%2E%2E/%2E%2E/server.py"):
+            self.assertEqual(self.request(path)[0], 404, path)
+        status, body = self.request("/api/log/protocol")
+        self.assertEqual(status, 200)
+        self.assertIn("Intervention surface", json.loads(body)["markdown"])
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
+        connection.request("GET", "/log-assets/flow.svg")
+        response = connection.getresponse()
+        response.read()
+        connection.close()
+        self.assertEqual(response.status, 200)
+        self.assertIn("sandbox", response.getheader("Content-Security-Policy"))
+        for path in ("/log-assets/..%2Fws.json", "/log-assets/../ws.json", "/log-assets/%2Fetc%2Fpasswd"):
+            self.assertEqual(self.request(path)[0], 404, path)
 
 
 if __name__ == "__main__":

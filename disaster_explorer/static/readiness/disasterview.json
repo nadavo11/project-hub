@@ -1,0 +1,26 @@
+{
+  "items": {
+    "sequence": ["officially available", "23 chronological, unmodified release JPEGs from NWS Louisville video kHiF1flRmqM. Root and raw native split manifests both list that video only in train, including after normalizing .info aliases across hazards. Sparse keyframes, not an uncut flight or timestamped telemetry."],
+    "intrinsics": ["feasible but missing", "No supplied focal calibration, lens distortion or camera model for the extracted video. Self-calibration would require sufficient viewpoint change and validation."],
+    "poses": ["feasible but missing", "No frame poses or synchronized flight log. An SfM attempt could recover relative poses from overlapping shots; edits and sparse sampling may break tracks."],
+    "geometry": ["feasible but missing", "No metric geometry supplied. Any image-only reconstruction would initially have unknown scale and still require surveyed control."],
+    "groundTruth": ["unavailable", "No independently surveyed camera poses, depth, landmarks or correspondences for these frames."],
+    "preMap": ["unavailable", "No co-registered pre-event reference orthophoto supplied for this video."],
+    "postMap": ["unavailable", "The official NWS event report contains a storm track and survey points, not a frame-registered reference orthophoto."],
+    "damage": ["officially available", "Paired release YOLO segmentation polygons from an automated pipeline; class vocabulary includes damage. Not expert damage judgments or geometric truth."],
+    "georef": ["unavailable", "NWS identifies the Milton area and the event date. No frame footprints, camera GPS, horizontal error or vertical datum verified. The event track is not a flight track."],
+    "movingDrone": ["feasible but missing", "Qualitative feature/semantic persistence across ordered views is possible; metric localization evaluation lacks calibrated cameras, reference geometry and independent ground truth."]
+  },
+  "sources": [
+    "https://github.com/mahergzani/disasterview",
+    "https://huggingface.co/datasets/uav-disaster-dataset/disasterview/tree/bffc44a4cd5496b1ea1292a55a0eadcc8b62f558",
+    "https://huggingface.co/datasets/uav-disaster-dataset/disasterview/blob/bffc44a4cd5496b1ea1292a55a0eadcc8b62f558/LICENSE.txt",
+    "https://huggingface.co/datasets/uav-disaster-dataset/disasterview/blob/bffc44a4cd5496b1ea1292a55a0eadcc8b62f558/disasterview-raw/README.md",
+    "https://huggingface.co/datasets/uav-disaster-dataset/disasterview/discussions",
+    "https://www.weather.gov/lmk/SevereStormsofMarch14_152024",
+    "https://www.youtube.com/watch?v=kHiF1flRmqM",
+    "https://www.weather.gov/disclaimer",
+    "https://creativecommons.org/licenses/by/4.0/"
+  ],
+  "accessRequest": "Draft only — to the DisasterView release maintainers via the repository discussions: For tornado/kHiF1flRmqM, can you provide or identify original capture timestamps, camera calibration, synchronized GPS/attitude, flight segments, independently surveyed control and permitted redistribution, if available? We have the published training RGB and YOLO labels and will not treat either inferred poses or semantic labels as geometric ground truth."
+}

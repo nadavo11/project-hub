@@ -1,0 +1,274 @@
+xBD / xView2 — what is actually independent across the release splits?
+
+Short answer: no chip-pair name crosses a split, but all ten original training
+disaster IDs recur in both evaluation sets. Even a *different* disaster ID
+does not guarantee a different image: one confirmed identical pre-fire chip
+is called socal-fire_00000000 in test and woolsey-fire_00000003 in tier3.
+Neither the public nor the final leaderboard measures exclusively unseen places.
+The explorer's ten selected test pairs are illustrations, not an evaluation set.
+
+1. Which split answers which question?
+--------------------------------------
+Directory/role                 Paired chips    RGB images   Disaster IDs
+train: original training              2,799         5,598             10
+tier3: supplementary training         6,369        12,738              9
+test: fixed public leaderboard          933         1,866             10
+hold: private final (“holdout”)         933         1,866             10
+Total                                11,034        22,068             19 unique
+
+The authors [1, §6.1, Table 2] give 18,336 / 1,866 / 1,866 IMAGES and
+632,228 / 109,724 / 108,784 polygons. The first number is both training
+packages together: (2,799 + 6,369) × 2 = 18,336. The table is not counting
+image pairs, distinct buildings, or buildings with post-event damage. Its
+nominal “80/10/10” is not an instruction to resample: the counted proportions
+are 83.09%, 8.46%, 8.46% (rounding). The original train/test/hold alone are
+2,799/933/933, i.e. 60/20/20 before the additional training data.
+
+The organizer's download documentation [2] distinguishes four packages. Tier3
+arrived mid-challenge as additional training data. During the competition,
+test images had obfuscated filenames and no public ground truth. Predictions
+were scored for the public leaderboard; hold was private for final evaluation.
+Named files, polygons, metadata and targets were released after the challenge.
+Later access to labels does not turn test or hold into official validation
+sets. Select hyperparameters using a validation subdivision of training data;
+retain test/hold membership, roles, scoring, and state whether tier3 was used
+when comparing to challenge results. Do not average the leaderboard splits or
+rename them validation/test without disclosing the changed protocol.
+
+2. Exact observed membership
+----------------------------
+One key = disaster prefix + "_" + eight-digit index; count only when both
+pre and post exist. The numeric index alone repeats across events. Each of
+22,068 named images has a matching label; both metadata.disaster and metadata.
+img_name match the filename in every JSON inspected. The table uses actual
+metadata.disaster_type, not hazards guessed from the name:
+
+Disaster ID              type        train   test   hold  tier3
+guatemala-volcano        volcano        18      5      5      0
+hurricane-florence       flooding      319    108    119      0
+hurricane-harvey         flooding      319    108     95      0
+hurricane-matthew        wind          238     73     94      0
+hurricane-michael        wind          343     98    109      0
+joplin-tornado           wind            0      0      0    149
+lower-puna-volcano       volcano         0      0      0    291
+mexico-earthquake        earthquake    121     38     34      0
+midwest-flooding         flooding      279     80     86      0
+moore-tornado            wind            0      0      0    227
+nepal-flooding           flooding        0      0      0    619
+palu-tsunami             tsunami       113     42     41      0
+pinery-bushfire          fire            0      0      0  1,845
+portugal-wildfire        fire            0      0      0  1,869
+santa-rosa-wildfire      fire          226     74     77      0
+socal-fire               fire          823    307    273      0
+sunda-tsunami            tsunami         0      0      0    148
+tuscaloosa-tornado       wind            0      0      0    343
+woolsey-fire             fire            0      0      0    878
+
+Precisely the same ten IDs (all rows with nonzero train) appear in each of
+train∩test, train∩hold, test∩hold, and their three-way intersection. All
+three have all six hazards. Tier3 shares zero filename disaster IDs with
+any of them, but shares FIVE types with each: fire, flooding, tsunami,
+volcano and wind. Earthquake is the exception. All 19 IDs occur in combined
+training; zero official test or hold IDs are unseen by that training pool.
+The paper's Table 1 lists 11 Tier 1 and 8 Tier 3 collection events; the
+packaged counts are 10 and 9. Notably nepal-flooding is in the tier3 folder
+although the South Asian monsoon appears as Tier 1 in Table 1. Don't assign
+files from the prose list, or assume socal-fire is a Carr Fire location.
+
+3. Source imagery and geographic overlap
+----------------------------------------
+Key distinctions: a pair is a local before/after chip; metadata.catalog_id
+identifies a parent satellite image, not the chip or the place. A single
+parent can supply many crops. Different parent scenes can cover the same
+ground; different chip names can even reference identical pre-event pixels.
+
+                 Common     Common      Common       Shared         Crossing chip-pair
+                 pair IDs   event IDs   catalog IDs  single PNGs*   footprints: any / >1%
+train × test         0         10           40             0            845 / 816
+train × hold         0         10           42             0            883 / 852
+test  × hold         0         10           40             0            293 / 280
+train × tier3        0          0            2           426          1,425 / 1,425
+test  × tier3        0          0            2           156            520 / 520
+hold  × tier3        0          0            2           143            473 / 473
+
+Parent scenes: 43 distinct catalog IDs in train, 40 test, 42 hold, 25 tier3;
+66 overall. All 40 test IDs occur in both train and hold. Hold's two further
+shared IDs with train are 1040010037B88300 and 105001000B95E200. Tier3's
+two shared IDs against EACH other partition are 10300100840DBF00 and
+1030010088D86900. The script prints all IDs for each intersection.
+
+* Counts of distinct PNG (ZIP CRC32, uncompressed length) signatures, not
+cryptographic equality tests for the entire collection. In every tier3 row
+the matches are pre-event socal-fire against pre-event woolsey-fire; no post
+images match. Zero ordered (pre,post) fingerprint tuples match across ANY
+two partitions. A zero signature intersection rules out identical encoded
+bytes, not the same decoded image, re-encodings, overlaps or near-duplicates.
+Rerunning this on a re-encoded mirror may change the signatures.
+
+Confirmed exception to single-image independence: in archive [3], test
+socal-fire_00000000_pre_disaster.png and tier3 woolsey-fire_00000003_pre_disaster.png
+are both 1,661,391 bytes and have the same SHA-256:
+8a2120cd8935c5a0de52fbf3e96963583f656569bf7a2d0b2c123f8cafcb18fa.
+The installed test PNG is encoded differently, but its row-major 1024×1024
+RGB8 pixels have the same SHA-256 as both archive images and the independent
+tier3 copy [6]: 5f2c038193b673802056851422bfc4695c64ff17dc42631a2ec7ee45d4460547.
+These two pre-fire chips even have the identical reported upper-left corner
+(-118.9331611161°, 34.1188120888°). Treat those event groups together.
+
+Footprint method: joined ALL 22,068 filenames to GEO-Bench's pinned xView2
+geotransforms [5]. Each is an unrotated WGS84 lon/lat rectangle, 1024 × 1024
+pixels. For each cross-partition pair of pair-IDs, compare all four epoch
+combinations; count the pair of IDs once if ANY two rectangles intersect
+with positive area (no edge-only contact). The second count requires the
+intersection to exceed 1% of the smaller rectangle in longitude/latitude
+coordinates; it is a sensitivity check, not a geodetic-area estimate.
+Counts are combinations, not counts of unique affected chips, municipalities,
+shared buildings or square kilometers. Every cross-event-ID intersection is
+socal-fire ↔ woolsey-fire. The combined training pool has 1,365 crossing
+combinations against test (845+520) and 1,356 against hold (883+473).
+
+The rectangle numbers describe the supplied transforms, NOT measured
+ground-truth boundaries. The GEO-Bench converter notes inaccuracies in
+original xView2 geotransforms [5]. Registration, viewpoint, positional
+error and valid-image coverage matter. An intersection does not prove any
+building/pixel is identical. Exact unique towns, cadastral sites, municipal
+boundary overlap, shared physical buildings and physical area in common:
+not established. No authoritative common place/site ID is encoded in the
+filename; even hurricane-harvey is an event, not a municipality. This audit
+does not interpret a zero rectangle count as a separation buffer.
+
+4. Pooling xBD and CRASAR-U-DROIDs
+----------------------------------
+The two source papers [1,7] establish three common real-world disasters:
+Hurricane Harvey (Texas, 2017), Hurricane Michael (Florida, 2018), and the
+2018 Kīlauea eruption in Hawaii. xBD's lower-puna-volcano and CRASAR's
+“Kilauea Eruption” are different names for the same event: USGS [8] places
+the 2018 lower East Rift Zone eruption in lower Puna. They need not be the
+same survey date or neighborhood. Thus a union using the original dataset
+roles cannot be called event-disjoint. Normalize incident names, dates and
+region before assigning roles; preserve both original role fields.
+
+Source-scene match, not just shared incident: intersecting all 66 xBD
+catalog IDs with the 26 distinct 16-hex filename tokens in the 160 satellite
+paths of CRASAR's pinned author inventory [7] gives exactly ONE common ID:
+1030010066D17500. This appears in 291 train, 104 test, and 87 hold xBD
+PRE-Harvey labels, and in the single CRASAR path:
+train/imagery/SATELLITE/090402-DMS-Assessment-Sienna-Village.geo.tif_1030010066D17500.tif.geo.tif
+That is direct evidence of a common parent acquisition identifier, not
+proof those crops contain identical pixels/buildings. A comparison restricted
+to the ten installed xBD pairs misses it. Different IDs likewise do not
+exclude geographic overlap. No complete cross-dataset chip/site overlap
+matrix is claimed. Match incident aliases, catalog IDs AND footprints before
+using CRASAR for training and xBD for external testing, or vice versa.
+
+5. A checked noncanonical development experiment (NOT a reassignment)
+--------------------------------------------------------------------
+Goal: test transfer to unseen incident groups without touching either
+official evaluation set. Consider ONLY the 9,168 train+tier3 pairs; keep
+both epochs, masks, labels and all derivative crops of each chip together.
+One possible frozen grouping:
+
+Custom val  (1,310): hurricane-matthew, moore-tornado, nepal-flooding,
+                     santa-rosa-wildfire.
+Custom test (1,062): hurricane-michael, joplin-tornado, midwest-flooding,
+                     lower-puna-volcano.
+Custom train (6,796): guatemala-volcano, hurricane-florence, hurricane-harvey,
+                      mexico-earthquake, palu-tsunami, pinery-bushfire,
+                      portugal-wildfire, socal-fire, sunda-tsunami,
+                      tuscaloosa-tornado, woolsey-fire.
+
+Verified membership covers the entire training pool (11/4/4 IDs). All three
+pairwise intersections have zero shared pair names, disaster IDs, catalog IDs
+and positive-area rectangles in [5]. Custom train/val/test contain 36/18/12
+catalog IDs. Hazard overlap is intentional: train–val share fire/flooding/wind;
+train–test share flooding/volcano/wind; val–test share flooding/wind. Custom
+test lacks earthquake, tsunami and fire; do not call this balanced or a
+measure of all-hazard transfer. No geographic distance buffer was tested.
+When pooling datasets this proposal must be RECHECKED: in particular Michael
+and Kīlauea imagery from another collection must not enter custom training.
+Report these results under a different name, separately from public/final
+challenge scores. No data moved, model trained or leaderboard score computed.
+
+Frozen manifest (noncanonical overlay; adjacent download):
+  /splits/xbd-event-v1.json
+  SHA-256 c958afd62364ec2a194efc4b52bca97c117afb02acf3a737481eb9f22f5d8d12
+  9,168 rows; 2,112,787 bytes; UTF-8 JSON array ordered by exact pair stem.
+Each row preserves native_split (train or tier3), gives one custom split,
+and lists parent=[pre catalog ID, post catalog ID] in temporal order. event
+is the release disaster ID; hazard is the JSON disaster_type. modality is
+paired satellite RGB. This is an overlay, not another copy of the imagery.
+The shared membership auditor passed unit, parent and event for all three
+custom comparisons; this is not a pixel-level proof. Official test and hold
+are deliberately absent rather than renamed.
+
+Separate protocol: native-comparable tuning + fixed leaderboard evaluation.
+Read native_tuning_role, NOT split, in the same frozen rows:
+  val:   1,310 (464 native train + 846 tier3); the four custom-val events.
+  train: 7,858 (2,335 native train + 5,523 tier3); all other training pairs.
+This alternative uses the 1,062 custom-test pairs as training, so it cannot
+claim those pairs as its own unseen test. Select preprocessing, augmentation,
+model, thresholds and training duration using only the 1,310 validation
+pairs. Freeze those choices before any official scoring. Evaluate on the
+unchanged 933 public-test and 933 final-hold pairs. Optionally refit once on
+all 9,168 training-pool pairs using the frozen recipe before that evaluation;
+report whether refit occurred, and do not use public or final scores for
+selection. Event, scene and image reuse in the official comparison remains
+as documented above: native-comparable does NOT mean event-independent.
+
+6. Evidence and reproduction
+----------------------------
+[1] Gupta et al., xBD: A Dataset for Assessing Building Damage from Satellite
+Imagery. Table 1 = collection tiers; §6.1/Table 2 = evaluation protocol.
+https://arxiv.org/html/1911.09296#S6.SS1
+https://arxiv.org/html/1911.09296#S5.SS1
+
+[2] xView2 organizer: dataset and challenge download documentation (the
+client-rendered download page describes four sets and “additional Tier3
+training data”). Tournament rules and reference scorer:
+https://xview2.org/dataset
+https://xview2.org/download
+https://xview2.org/js/download.ddf45712.js
+https://xview2.org/challenge
+https://github.com/DIUx-xView/xView2_scoring
+
+[3] Membership and labels: version-pinned THIRD-PARTY archive index, not an
+official signed manifest. Only xbd/{tier1,test,hold,tier3}/{images,labels}
+used. tier1 = original train, independently checked against [4]; ignore ten
+extra mirrored PNGs under xbd/train/images, and ignore masks. The archive
+contains 77,248 entries, including 22,068 JSON labels. Cross-checked all
+18,336 training-view names/roles against [4]. Counts agree with [1] and
+[2]; no claim the entire mirror is byte-identical to the organizer archives.
+https://huggingface.co/datasets/farwew/xview2-dataset/tree/2cdd8bba72a12921f7abd30226a9a2b0ac636fc8
+
+[4] Challenge third-place participant CSV (hosted by DIUx-xView).
+Use folder + image_id + event_type (here “pre”/“post”, NOT hazard class).
+https://github.com/DIUx-xView/xView2_third_place/blob/e12ba7ea8dcae1306b145cfe657331b8b19b7374/train.csv
+
+[5] GEO-Bench coordinate index and converter with georeferencing caveat:
+https://github.com/ServiceNow/geo-bench/blob/17cac9b7bd0d506866d8356f5817b88d173d2891/make_benchmark/dataset_converters/xview2-geotransforms.json
+https://github.com/ServiceNow/geo-bench/blob/17cac9b7bd0d506866d8356f5817b88d173d2891/make_benchmark/dataset_converters/xview2.py
+
+[6] Independent mirrors for the single-image RGB witness only:
+https://huggingface.co/datasets/ziruihan/xbd_test/tree/361e53f86506e1f221f42a0c0d9619c213220ae5/test/images
+https://huggingface.co/datasets/Nikhil-4-Pal/xBD_Dataset_mine/tree/8e589778919b86c95910e388a397e50fdfdfa26e/xbd/tier3/images/img2
+
+[7] CRASAR authors: collection event dates, expanded release/inventory:
+https://arxiv.org/html/2407.17673
+https://huggingface.co/datasets/CRASAR/CRASAR-U-DROIDs/tree/5b7d32ca39ec441edcf79390c04ff61a34763417
+[8] USGS, “2018 lower East Rift Zone Eruption and Summit Collapse at Kīlauea”:
+https://www.usgs.gov/volcanoes/kilauea/science/2018-lower-east-rift-zone-eruption-and-summit-collapse
+
+Run from project-hub/ (Python standard library):
+  python3 disaster_explorer/adapters/xbd_split_audit.py
+  python3 disaster_explorer/adapters/xbd_split_audit.py --labels --crasar-inventory disaster_explorer/data/crasar/inventory.json
+First command reads names, ZIP fingerprints, train CSV and transforms without
+any image content. Second additionally reads ~280 MB of compressed JSON-only
+byte ranges, checks ZIP CRCs and metadata keys, prints all catalog intersections
+and the cross-collection join. Neither command extracts anything to disk.
+To regenerate, hash and independently check the frozen membership:
+  cd disaster_explorer
+  python3 adapters/xbd_split_audit.py --labels --write-membership static/splits/xbd-event-v1.json
+  sha256sum static/splits/xbd-event-v1.json
+  python3 split_audit.py static/splits/xbd-event-v1.json --require unit parent event
+To reproduce the two-mirror RGB check, open the two exact pre filenames
+above with Pillow; compare hashlib.sha256(im.convert("RGB").tobytes()).hexdigest().

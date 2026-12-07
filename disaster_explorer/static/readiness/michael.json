@@ -1,0 +1,22 @@
+{
+  "items": {
+    "sequence": ["unavailable", "Two map epochs, not a sequence of original camera frames."],
+    "intrinsics": ["unavailable", "The local crops are map products, not calibrated camera observations."],
+    "poses": ["unavailable", "The map transforms are not camera poses."],
+    "geometry": ["unavailable", "No local DSM, point cloud, mesh or depth."],
+    "groundTruth": ["unavailable", "No surveyed checkpoints or independently verified feature correspondences for this crop."],
+    "preMap": ["externally sourced", "USDA FSA NAIP, 24 October 2017, 1 m RGB derived from the BEACON HILL NE RGBIR tile. The date is the FGDC ground condition date, not the publication date or a generic basemap vintage."],
+    "postMap": ["officially available", "NOAA NGS Remote Sensing Division, Hurricane Michael Flight A, 11 October 2018. The source GeoTIFF has ~0.26 × 0.30 m pixels at the crop; the local comparison is area-averaged to 1 m."],
+    "damage": ["unavailable", "Visible changes are not a classified damage map. No labels or cross-dataset frame matches are supplied."],
+    "georef": ["officially available", "Both derived GeoTIFFs share a 768 × 576 native-NAIP window in NAD83 / UTM zone 16N (EPSG:26916). All 442,368 pixels have joint raster support. Raster alignment is not independently measured registration accuracy."],
+    "movingDrone": ["unavailable", "Development-only two-map comparison; no UAV sequence, calibration, trajectory or independent evaluation truth."]
+  },
+  "blocker": "The USA landfall was 10 October 2018. The pre-event image is an independent 2017 USDA aerial acquisition, not a NOAA pre-storm flight or an assertion about the vintage of the storm viewer’s live basemap.",
+  "sources": [
+    "https://storms.ngs.noaa.gov/storms/michael/index.html",
+    "https://www.fisheries.noaa.gov/inport/item/57759",
+    "https://www.nhc.noaa.gov/data/tcr/AL142018_Michael.pdf",
+    "https://planetarycomputer.microsoft.com/api/stac/v1/collections/naip/items/fl_m_2908505_ne_16_1_20171024_20180123",
+    "https://naipeuwest.blob.core.windows.net/naip/v002/fl/2017/fl_fgdc_2017/29085/m_2908505_ne_16_1_20171024.txt"
+  ]
+}

@@ -1,0 +1,25 @@
+.a7{padding:clamp(.7rem,1.8vw,1.35rem);min-width:0}
+.a7 header,.a7-probes{display:flex;gap:.75rem;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.a7 h2{font-size:clamp(1.2rem,2vw,1.65rem);margin:.1em 0}
+.a7 small,.a7 figcaption span,.a7 label,.a7 output,.a7-probes span{font-size:.8rem}
+.a7 small,.a7 figcaption span,.a7 output{color:var(--muted)}
+.a7 label:not(:has(input[type=checkbox])){display:grid;gap:.2rem}
+.a7-triplet{display:grid;grid-template-columns:1.13fr 1fr 1fr;gap:clamp(.5rem,1.4vw,1rem);margin:1rem 0 .5rem}
+.a7 figure,.a7 select,.a7 input[type=range]{margin:0;min-width:0;max-width:100%}
+.a7 figcaption{display:grid;line-height:1.35;margin-bottom:.45rem}
+.a7-frame,.a7-map{width:100%;display:grid;place-items:center;position:relative;background:var(--bg);border-radius:.35rem;overflow:hidden}
+.a7-frame{aspect-ratio:16/9}.a7-map{aspect-ratio:8/5;cursor:crosshair}
+.a7-map img,.a7-map svg,.a7 video{width:100%;height:100%;position:absolute;inset:0}
+.a7-map svg{pointer-events:none}.a7-frame span,.a7-map span{font-size:.85rem;text-align:center;color:var(--muted);max-width:80%}
+.a7 figure label,.a7-step{margin-top:.45rem}
+.a7-step{display:flex;gap:.4rem;align-items:center}.a7-step input{flex:1}
+.a7 select,.a7-step button{padding:.35rem .5rem;border:1px solid var(--border);background:var(--surface);border-radius:5px}
+.a7-probes{justify-content:flex-start;border-block:1px solid var(--border);padding:.55rem 0;margin:.6rem 0}
+.a7-probes output{flex-basis:100%;font-variant-numeric:tabular-nums}
+.a7 details a{display:inline-block;margin:0 .9rem .3rem 0;font-size:.85rem}
+.a7-orbit{display:grid;grid-template-columns:minmax(0,4fr) minmax(130px,1fr);align-items:center;gap:.8rem}
+.a7-orbit canvas{width:100%;height:auto;background:var(--bg);border-radius:5px;touch-action:none;cursor:grab}
+.a7-orbit label{margin-bottom:.6rem}.a7-orbit output{display:block;line-height:1.45}
+@media(max-width:650px){.a7-orbit{grid-template-columns:1fr}.a7-orbit>div{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}}
+@media(max-width:800px){.a7-triplet{grid-template-columns:1fr 1fr}.a7 figure:first-child{grid-column:1/-1;max-width:560px;width:100%}}
+@media(max-width:470px){.a7-triplet{gap:.45rem}.a7 select{font-size:.75rem}.a7 header{align-items:start}.a7 figure strong{font-size:.9rem}}

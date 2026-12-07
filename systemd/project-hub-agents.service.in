@@ -16,8 +16,9 @@ StandardOutput=append:@PROJECT_DIR@/logs/agent-coordinator.log
 StandardError=append:@PROJECT_DIR@/logs/agent-coordinator.log
 NoNewPrivileges=true
 Environment=HUB_AGENT_WORKERS=3
+Environment=HUB_AGENT_BACKEND=@BACKEND@
 Environment=HUB_AGENT_CWD=@HOME@
-Environment=PATH=@HOME@/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=@HOME@/.local/bin:@HOME@/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
 
 [Install]
 WantedBy=default.target

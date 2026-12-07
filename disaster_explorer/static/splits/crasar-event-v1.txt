@@ -1,0 +1,35 @@
+CRASAR new-event-v1 | Sensitivity only: new-disaster validation (frozen overlay)
+Not the native benchmark. Native folders, explorer assignments and all test assets remain unchanged.
+Revision 5b7d32ca39ec441edcf79390c04ff61a34763417; exact membership: crasar-event-v1.json
+Membership SHA-256: 12e816f5828895339817d4e20af5921b1954258cb40b5a3ca0f227695f241e3e
+Deterministic event rule (no seed): Hurricane Ida and Kilauea Eruption → val; preserve native
+test; all remaining native train/valid surveys → train. Derived assets follow the parent UAS
+survey’s CSV event, not a possibly inconsistent clip event. No geographic optimization.
+All 928 split-scoped imagery/DSM/annotation files assigned exactly once; all 125 native test paths unchanged.
+
+Set    surveys  crewed  satellite  imagery  DSM  BDA views   events
+train      32      43        146      221   19     106401   Champlain Towers Collapse, Hurricane Harvey, Hurricane Ian, Hurricane Laura
+      BDA views by label: destroyed: 3191, major damage: 5398, minor damage: 16661, no damage: 75555, obscured: 1926, un-classified: 3670
+val         8       4          0       12    5       2450   Hurricane Ida, Kilauea Eruption
+      BDA views by label: destroyed: 252, major damage: 822, minor damage: 619, no damage: 708, obscured: 1, un-classified: 48
+test       12       6         14       32    5      13651   Hurricane Idalia, Hurricane Michael, Mayfield Tornado, Mussett Bayou Fire
+      BDA views by label: destroyed: 1277, major damage: 1198, minor damage: 2274, no damage: 8202, obscured: 176, un-classified: 524
+
+Pairwise intersections — distinct keys; exact rings use published WGS84 coordinates,
+ignoring starting vertex, closure and winding but retaining vertex order and precision.
+  train × val: events=0, survey parents=0, Maxar catalog IDs=0, NOAA product IDs=0, imagery LFS digests=0, exact rings=0, building IDs=0, view IDs=0
+    Geotags incl. DSM: 0/4063 WGS84 envelope intersections; 0 positive-area same-CRS grid intersections; nearest labeled-ring representative points 310.027 km.
+  train × test: events=0, survey parents=0, Maxar catalog IDs=0, NOAA product IDs=0, imagery LFS digests=0, exact rings=0, building IDs=0, view IDs=0
+    Geotags incl. DSM: 0/8843 WGS84 envelope intersections; 0 positive-area same-CRS grid intersections; nearest labeled-ring representative points 334.252 km.
+  val × test: events=0, survey parents=0, Maxar catalog IDs=0, NOAA product IDs=0, imagery LFS digests=0, exact rings=0, building IDs=0, view IDs=0
+    Geotags incl. DSM: 0/629 WGS84 envelope intersections; 0 positive-area same-CRS grid intersections; nearest labeled-ring representative points 379.350 km.
+Geotag coverage: train 239/240, val 17/17, test 37/37.
+  Unverified raster extent: train/imagery/SATELLITE/1002-Palm-Acers.2.geo.tif_10200100B01E7400-visual.tif.geo.tif
+Zero measured intersections do not certify unseen/nodata-free ground, raw frames, or new hardware.
+Distance uses mean ring vertices on a sphere, not minimum distance between polygon edges.
+Only two validation disasters; val has NO satellite imagery. Use only as a sensitivity
+analysis, not satellite validation. See crasar-multisensor-v1.txt for the primary alternative;
+retain native split for comparable benchmark scores. No records moved and no model trained.
+
+Reproduce from disaster_explorer/: .venv/bin/python adapters/crasar_event_v1.py --verify-tree --check
+Omit --check to regenerate the two static artifacts. See crasar.txt for native findings and methodology.

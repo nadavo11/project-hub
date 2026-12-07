@@ -1,0 +1,34 @@
+MTGL40-5 | What is actually held out?
+
+PUBLISHED — No train / validation / test partition. The release is a
+retrieval benchmark. Per location (index 0–40 in the README, 40 locations in
+the paper) the folders are:
+  query/{0..4}/   patches cut from the "key" image, one folder per phase (year)
+  support/{0..4}/ patches cut from the "original" image: the database
+  label.txt       latitude/longitude information of the original image
+Patch sizes N = 1024, 2048 and 4096 are distributed. The five phases are five
+acquisition years between 2014 and 2022. Sources: Ma, Pei, Yang, Tang, Zhang,
+Remote Sensing 15(17), 4229 (2023), doi:10.3390/rs15174229; dataset README at
+github.com/TangXu-Group/Geo_localization_dataset_MTGL40-5 (retrieved 24 Nov 2026;
+the data itself is on Baidu Pan). The MDPI page was not retrievable here (HTTP 403),
+so the paper's own training/evaluation protocol, if any, is unverified.
+
+CONSEQUENCE — "Official" means a query-to-database protocol across years, not a
+partition of samples. Any model that learns from MTGL40-5 needs a partition we
+define, and the locations are the natural independent units.
+
+RECOMMENDED POLICY — mtgl40-5-location-v1 (not yet materialized)
+  1. Unit of assignment: location. Keep all five years, both query and support
+     patches, and every N variant together. Never split by year or patch; the
+     same landmark in another year is the same place.
+  2. Use grouped folds over the 40 locations (for example 5 folds of 8, with
+     a validation fold taken from the training locations) unless the locations
+     are first merged by geographic proximity from label.txt. Overlap of
+     footprints between locations is unknown until coordinates are checked.
+  3. Year is an evaluation axis, not a split: report retrieval accuracy for each
+     (query year, database year) pair and plot it against the time gap.
+  4. Fit any normalizer, index or threshold on training locations only.
+
+LIMITS — Query and database patches of one location come from the same large
+scene, so even native retrieval shares place by design. Not a drone-to-satellite
+benchmark and carries no 6-DoF pose.

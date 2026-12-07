@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
 # Install Project Hub as systemd user services. Python 3.9+ standard library only.
 #   ./install.sh                 dashboard only, localhost
-#   ./install.sh --agents        also enable the private AI-thread coordinator
+#   ./install.sh --agents        also enable the private AI-thread coordinator (Copilot default)
+#   ./install.sh --agents --backend=agy|claude|codex   default agent backend (--agy is a shortcut)
 #   ./install.sh --lan           listen on all interfaces (no authentication on the workspace!)
 #   ./install.sh --no-start      write units without starting them
 set -euo pipefail
 
-agents=0 host=127.0.0.1 start=1
+agents=0 host=127.0.0.1 start=1 backend=copilot
 for arg in "$@"; do
   case "$arg" in
     --agents) agents=1 ;;
+    --agy|--antigravity) backend=agy ;;
+    --backend=copilot) backend=copilot ;;
+    --backend=agy|--backend=antigravity) backend=agy ;;
+    --backend=claude|--backend=claude-code) backend=claude ;;
+    --backend=codex) backend=codex ;;
     --lan) host=0.0.0.0 ;;
     --no-start) start=0 ;;
-    -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -26,7 +32,7 @@ command -v systemctl >/dev/null \
 units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 mkdir -p "$units" "$dir/logs"
 render() {
-  sed -e "s|@PROJECT_DIR@|$dir|g" -e "s|@HOME@|$HOME|g" -e "s|@HOST@|$host|g" \
+  sed -e "s|@PROJECT_DIR@|$dir|g" -e "s|@HOME@|$HOME|g" -e "s|@HOST@|$host|g" -e "s|@BACKEND@|$backend|g" \
     "$dir/systemd/$1.service.in" > "$units/$1.service.tmp"
   rm -f "$units/$1.service"; mv "$units/$1.service.tmp" "$units/$1.service"
 }

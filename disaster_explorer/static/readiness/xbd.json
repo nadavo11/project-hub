@@ -1,0 +1,19 @@
+{
+  "items": {
+    "sequence": ["unavailable", "Each scene has a pre/post satellite chip pair, not successive perspective frames from a moving drone."],
+    "intrinsics": ["unavailable", "The installed Maxar imagery and building JSONs contain no calibrated drone camera intrinsics."],
+    "poses": ["unavailable", "Off-nadir angle and satellite metadata are not per-image camera-to-world pose matrices."],
+    "geometry": ["unavailable", "The local release-format assets contain 2D satellite chips and polygons, not metric terrain, mesh, cloud or depth."],
+    "groundTruth": ["unavailable", "No independent 3D control or pose ground truth. Polygon overlap across epochs measures annotation support, not feature correspondence accuracy."],
+    "preMap": ["officially available", "Real native pre-event RGB satellite images are paired by scene ID with their own annotations. The local development sample uses integrity-checked release-format copies."],
+    "postMap": ["officially available", "Native post-event RGB chips, capture metadata and post-event outlines are available for the same scene IDs. These are satellite observations, not onboard drone images."],
+    "damage": ["officially available", "Post-event building footprints have published damage categories; a chip can have no labeled buildings. Absence of a polygon is not an undamaged label."],
+    "georef": ["officially available", "Annotations can provide polygon vertices in both pixel and geographic coordinates. The local PNGs have no embedded geotransform; native GeoTIFF products are separate. Absolute geodetic accuracy is not independently measured here."],
+    "movingDrone": ["unavailable", "Supports temporal appearance and damage-label experiments but does not furnish a moving camera, geometric depth or independent pose targets for MovingDrone evaluation."]
+  },
+  "sources": [
+    "https://xview2.org/dataset",
+    "https://arxiv.org/abs/1911.09296",
+    "https://huggingface.co/datasets/farwew/xview2-dataset/tree/2cdd8bba72a12921f7abd30226a9a2b0ac636fc8"
+  ]
+}

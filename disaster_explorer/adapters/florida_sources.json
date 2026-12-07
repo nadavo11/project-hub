@@ -1,0 +1,76 @@
+{
+  "harlem-heights": [
+    {
+      "jpg": {
+        "name": "jpgs/057450_0930221721317_000_RGB1.jpg",
+        "offset": 40868632064,
+        "size": 40897459,
+        "sha256": "f389ddff7d8ce54b8be7d7c56079d192288cc7e4fbe700b859f3be522cbb8369"
+      },
+      "geom": {
+        "name": "jpgs/057450_0930221721317_000_RGB1.geom",
+        "offset": 40868628480,
+        "size": 3050,
+        "sha256": "99bb9bd6961ef3cb448930d80e693ce7383408f7e846bee866a114d8715df896"
+      }
+    },
+    {
+      "jpg": {
+        "name": "jpgs/057451_0930221721463_000_RGB1.jpg",
+        "offset": 40943601664,
+        "size": 39261224,
+        "sha256": "88a4cecc6e1147f07cbf87547885681e9db378dee970ec8f22c8d9ecf1f47121"
+      },
+      "geom": {
+        "name": "jpgs/057451_0930221721463_000_RGB1.geom",
+        "offset": 40943598080,
+        "size": 3053,
+        "sha256": "72cc96e94ce685ac3ccb4de6914b18df942b5509bf23ec4ba120eb0e4df1fde9"
+      }
+    }
+  ],
+  "sanibel-causeway-north": [
+    {
+      "jpg": {
+        "name": "jpgs/056483_0929222110114_016_RGB1.jpg",
+        "offset": 7814821888,
+        "size": 33797875,
+        "sha256": "af699c3320abf5ad5ca02f95a938a228a8b0c79b29c1fd8d2621bc1cc1267eb6"
+      },
+      "geom": {
+        "name": "jpgs/056483_0929222110114_016_RGB1.geom",
+        "offset": 41445938176,
+        "size": 3056,
+        "sha256": "d10749dfbc8d4486e6b8c284f545ea1d9d84e6d3ae326fab69ee06e915efcb2f"
+      }
+    },
+    {
+      "jpg": {
+        "name": "jpgs/056484_0929222110159_016_RGB1.jpg",
+        "offset": 7848620544,
+        "size": 25960234,
+        "sha256": "4c0f2b7487e6797e4b5b9c5504513a6cb6f5e72adc6c4032d7e789b14acde830"
+      },
+      "geom": {
+        "name": "jpgs/056484_0929222110159_016_RGB1.geom",
+        "offset": 41445945344,
+        "size": 3054,
+        "sha256": "5e212fb905930c9549a64ebb671b07176a2234a7918d636ca3095fd4270413d8"
+      }
+    },
+    {
+      "jpg": {
+        "name": "jpgs/056485_0929222110203_016_RGB1.jpg",
+        "offset": 7874581504,
+        "size": 14990350,
+        "sha256": "cc004996dd750790ad51254b4207f6293e33ceda7f04eaeb0ea09153d461c538"
+      },
+      "geom": {
+        "name": "jpgs/056485_0929222110203_016_RGB1.geom",
+        "offset": 41445952512,
+        "size": 3053,
+        "sha256": "05941fd4678c79ffd68c1244a799cf6eb96b56da39ef3e2bf228066a52f42b26"
+      }
+    }
+  ]
+}

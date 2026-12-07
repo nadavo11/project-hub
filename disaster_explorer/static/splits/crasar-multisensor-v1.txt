@@ -1,0 +1,75 @@
+CRASAR multisensor-v1 | Primary proposed multisensor new-disaster validation (frozen overlay)
+Not the native benchmark. Native folders, explorer assignments and all test assets remain unchanged.
+Revision 5b7d32ca39ec441edcf79390c04ff61a34763417; exact membership: crasar-multisensor-v1.json
+Membership SHA-256: 22e92888cc7f1d003e749c648997a4ef7e0714e05a6fe18008620eade764ce27
+Deterministic event rule (no seed): Hurricane Harvey and Kilauea Eruption → val; preserve native
+test; all remaining native train/valid surveys → train. Derived assets follow the parent UAS
+survey’s CSV event, not a possibly inconsistent clip event. No geographic optimization.
+All 928 split-scoped imagery/DSM/annotation files assigned exactly once; all 125 native test paths unchanged.
+
+Set    surveys  crewed  satellite  imagery  DSM  BDA views   events
+train      33      42        138      213   20     102923   Champlain Towers Collapse, Hurricane Ian, Hurricane Ida, Hurricane Laura
+      BDA views by label: destroyed: 3393, major damage: 5090, minor damage: 17153, no damage: 73675, obscured: 549, un-classified: 3063
+val         7       5          8       20    4       5928   Hurricane Harvey, Kilauea Eruption
+      BDA views by label: destroyed: 50, major damage: 1130, minor damage: 127, no damage: 2588, obscured: 1378, un-classified: 655
+test       12       6         14       32    5      13651   Hurricane Idalia, Hurricane Michael, Mayfield Tornado, Mussett Bayou Fire
+      BDA views by label: destroyed: 1277, major damage: 1198, minor damage: 2274, no damage: 8202, obscured: 176, un-classified: 524
+
+Pairwise intersections — distinct keys; exact rings use published WGS84 coordinates,
+ignoring starting vertex, closure and winding but retaining vertex order and precision.
+  train × val: events=0, survey parents=0, Maxar catalog IDs=0, NOAA product IDs=0, imagery LFS digests=0, exact rings=0, building IDs=0, view IDs=0
+    Geotags incl. DSM: 0/5568 WGS84 envelope intersections; 0 positive-area same-CRS grid intersections; nearest labeled-ring representative points 177.101 km.
+  train × test: events=0, survey parents=0, Maxar catalog IDs=0, NOAA product IDs=0, imagery LFS digests=0, exact rings=0, building IDs=0, view IDs=0
+    Geotags incl. DSM: 0/8584 WGS84 envelope intersections; 0 positive-area same-CRS grid intersections; nearest labeled-ring representative points 334.252 km.
+  val × test: events=0, survey parents=0, Maxar catalog IDs=0, NOAA product IDs=0, imagery LFS digests=0, exact rings=0, building IDs=0, view IDs=0
+    Geotags incl. DSM: 0/888 WGS84 envelope intersections; 0 positive-area same-CRS grid intersections; nearest labeled-ring representative points 899.191 km.
+Geotag coverage: train 232/233, val 24/24, test 37/37.
+  Unverified raster extent: train/imagery/SATELLITE/1002-Palm-Acers.2.geo.tif_10200100B01E7400-visual.tif.geo.tif
+Zero measured intersections do not certify unseen/nodata-free ground, raw frames, or new hardware.
+Distance uses mean ring vertices on a sphere, not minimum distance between polygon edges.
+
+Outdated-reference audit (CSV capture dates at day precision; PRE/POST relative to disaster):
+Each pair is two delivered clips under one parent survey, not two independent events.
+Counts below show pairs / pairs with ≥1 identical annotated WGS84 footprint; lag = query minus reference.
+  val POST CREWED → POST UAS: 5 / 5; surveys=4; lag 1..5 d; reference dates 2017-08-30, 2017-09-03.
+  val POST SATELLITE → POST UAS: 7 / 7; surveys=4; lag 5..5 d; reference dates 2017-08-30.
+  val PRE SATELLITE → POST CREWED: 1 / 1; surveys=1; lag 199..199 d; reference dates 2017-02-16.
+  val PRE SATELLITE → POST SATELLITE: 1 / 1; surveys=1; lag 195..195 d; reference dates 2017-02-16.
+  val PRE SATELLITE → POST UAS: 1 / 1; surveys=1; lag 200..200 d; reference dates 2017-02-16.
+    090402-DMS-Assessment-Sienna-Village.geo.tif_1030010066D17500.tif.geo.tif → 090402-DMS-Assessment-Sienna-Village UAS 2017-09-04: 200 d; 16 exact rings.
+      Paired BDA labels: no damage → no damage: 11, no damage → un-classified: 1, un-classified → no damage: 1, un-classified → un-classified: 3
+  test POST CREWED → POST UAS: 6 / 6; surveys=4; lag -3..3 d; reference dates 2018-10-11, 2023-08-31, 2023-09-02.
+  test POST SATELLITE → POST UAS: 4 / 4; surveys=2; lag 0..2 d; reference dates 2018-10-12, 2018-10-13.
+  test PRE SATELLITE → POST CREWED: 16 / 16; surveys=4; lag 75..2143 d; reference dates 2017-03-11, 2017-10-20, 2018-07-28, 2020-12-01, 2022-05-12.
+  test PRE SATELLITE → POST SATELLITE: 8 / 8; surveys=2; lag 76..581 d; reference dates 2017-03-11, 2018-07-28.
+  test PRE SATELLITE → POST UAS: 10 / 10; surveys=4; lag 77..2141 d; reference dates 2017-03-11, 2017-10-20, 2018-07-28, 2020-12-01, 2022-05-12.
+    10132018-MexicoBeach.geo.tif_10400100291A5A00.tif.geo.tif → 10132018-MexicoBeach UAS 2018-10-13: 581 d; 509 exact rings.
+    10132018-MexicoBeach.geo.tif_1050010011549F00.tif.geo.tif → 10132018-MexicoBeach UAS 2018-10-13: 77 d; 509 exact rings.
+    10142018-MexicoBeach.geo.tif_10400100291A5A00.tif.geo.tif → 10142018-MexicoBeach UAS 2018-10-14: 582 d; 634 exact rings.
+    10142018-MexicoBeach.geo.tif_1050010011549F00.tif.geo.tif → 10142018-MexicoBeach UAS 2018-10-14: 78 d; 634 exact rings.
+    20230830-SteinhatcheeRiver.geo.tif_1040010061205400-visual.tif.geo.tif → 20230830-SteinhatcheeRiver UAS 2023-08-30: 1002 d; 619 exact rings.
+    20230830-SteinhatcheeRiver.geo.tif_1040010077338D00-visual.tif.geo.tif → 20230830-SteinhatcheeRiver UAS 2023-08-30: 475 d; 619 exact rings.
+    20230830-SteinhatcheeRiver.geo.tif_105001000C7F2100-visual.tif.geo.tif → 20230830-SteinhatcheeRiver UAS 2023-08-30: 2140 d; 619 exact rings.
+    20230831-Jena-SteinhatcheeRiverSouth.geo.tif_1040010061205400-visual.tif.geo.tif → 20230831-Jena-SteinhatcheeRiverSouth UAS 2023-08-31: 1003 d; 159 exact rings.
+    20230831-Jena-SteinhatcheeRiverSouth.geo.tif_1040010077338D00-visual.tif.geo.tif → 20230831-Jena-SteinhatcheeRiverSouth UAS 2023-08-31: 476 d; 159 exact rings.
+    20230831-Jena-SteinhatcheeRiverSouth.geo.tif_105001000C7F2100-visual.tif.geo.tif → 20230831-Jena-SteinhatcheeRiverSouth UAS 2023-08-31: 2141 d; 159 exact rings.
+
+Use strictly earlier PRE satellite → POST UAS with overlapping ground as the primary
+outdated-reference stratum. All four Harvey surveys have cross-platform captures, but
+only Sienna Village supplies a PRE satellite reference. None of its 16 shared building
+rings has a damaged post-event label. This validates pairing, not localization under
+confirmed structural change. Unchanged BDA labels do not imply unchanged image content.
+Kilauea is UAS-only; all held-out
+crewed references are POST. Same-day ordering is unknown; negative lags mean future
+references and must be excluded from prospective evaluations. Earlier POST references
+test latency after the event, not pre/post disaster change. Native test offers PRE satellite
+references at Michael and Idalia only (Mayfield and Mussett Bayou are UAS-only).
+Exact rings show common annotated ground, not identical visible pixels or localization
+ground truth. No raw camera trajectories. Sensor change, reference age and severity are
+confounded. Report per-event results and coverage; one validation PRE reference cannot
+support tuning across reference ages, or claims of generalization across disaster types.
+Keep Ida + Kilauea (crasar-event-v1) as a UAS-focused sensitivity analysis only;
+retain native split for comparable benchmark scores. No records moved and no model trained.
+
+Reproduce from disaster_explorer/: .venv/bin/python adapters/crasar_event_v1.py --protocol multisensor --verify-tree --check
+Omit --check to regenerate the two static artifacts. See crasar.txt for native findings and methodology.

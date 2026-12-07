@@ -26,6 +26,7 @@
 <fieldset><legend>Manager agent</legend>
 <label class="inline"><input type="radio" name="mode" value="new" checked> Create a new Astra</label>
 <label class="inline"><input type="radio" name="mode" value="existing"> Use an existing agent</label>
+<label class="backend">Agent backend<select name="backend"><option value="">Default</option><option value="copilot">GitHub Copilot</option><option value="agy">Antigravity (agy)</option><option value="claude">Claude Code</option><option value="codex">OpenAI Codex</option></select></label>
 <label class="thread" hidden>Agent thread number<input name="thread" type="number" min="1"></label></fieldset>
 <p class="proj-error" role="alert" hidden></p>
 <div class="proj-actions"><button type="button" data-cancel>Cancel</button><button type="submit">Create badge</button></div>`;
@@ -41,6 +42,7 @@
             form.addEventListener('submit', async event => {
                 event.preventDefault();
                 const agent = form.mode.value === 'existing' ? { mode: 'existing', thread: Number(form.thread.value) } : { mode: 'new' };
+                if (form.backend.value) agent.backend = form.backend.value;
                 try {
                     const response = await fetch('/api/agents/projects', {
                         method: 'POST', credentials: 'same-origin',
@@ -135,5 +137,5 @@
         return node;
     }
 
-    window.HubProjects = { badge, select, astraButton, nameOf, ready: load, all: () => projects.slice() };
+    window.HubProjects = { badge, select, astraButton, nameOf, hue, ready: load, all: () => projects.slice() };
 })();

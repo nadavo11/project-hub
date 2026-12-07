@@ -236,6 +236,7 @@
                 for (const item of items) {
                     if (lastChatStates[item.thread] === 'working' && ['error', 'waiting', 'done'].includes(item.kind)) {
                         toast(`#${names[id] || id}: ${chatLabels[item.kind].toLowerCase()}`, 'Open', () => navigate('chat', Number(id)));
+                        if (typeof hubNotify !== 'undefined') hubNotify.announce(item.kind, `#${names[id] || id}: ${chatLabels[item.kind].toLowerCase()}`, () => navigate('chat', Number(id)));
                         $('workspaceToast').dataset.kind = item.kind;
                     }
                 }
@@ -245,6 +246,7 @@
     }
     function updateBadges() {
         const needs = attention(), top = topKind(needs), mark = $('badge-chat-state');
+        if (typeof hubNotify !== 'undefined') hubNotify.setAttention(needs.length, top);
         if (mark) {
             mark.hidden = !needs.length; text(mark, needs.length > 99 ? '99+' : needs.length);
             mark.className = `badge chat-alert ${top}`;
@@ -360,9 +362,9 @@
         let [view, raw] = location.hash.slice(1).split('/');
         if (view === 'workspace') view = ['chat', 'notes', 'todos'].includes(store.get('mode', 'chat')) ? store.get('mode', 'chat') : 'chat';
         if (view === 'tasks') view = 'todos';
-        if (!['chat', 'notes', 'todos', 'issues'].includes(view)) view = 'projects';
+        if (!['chat', 'notes', 'todos', 'issues', 'log'].includes(view)) view = 'projects';
         const oldMode = mode;
-        active = view !== 'projects' && view !== 'issues';
+        active = !['projects', 'issues', 'log'].includes(view);
         if (active) {
             mode = view;
             store.set('mode', mode);
@@ -375,7 +377,8 @@
         $('tab-projects').hidden = view !== 'projects';
         $('tab-workspace').hidden = !active;
         $('tab-issues').hidden = view !== 'issues';
-        window.dispatchEvent(new CustomEvent('hub-view', { detail: { view, id: view === 'issues' ? raw : undefined } }));
+        $('tab-log').hidden = view !== 'log';
+        window.dispatchEvent(new CustomEvent('hub-view', { detail: { view, id: view === 'issues' || view === 'log' ? raw : undefined } }));
         document.querySelectorAll('.nav-item[data-view]').forEach(node => {
             const on = node.dataset.view === view;
             node.classList.toggle('active', on);

@@ -72,22 +72,39 @@ const hubMotion = (() => {
 })();
 
 const urls = {
+    'disaster-explorer': `http://${location.hostname}:8796/`,
+    georefer: `http://${location.hostname}:8016/`,
     'prior-art': '/prior-art/',
-    localization: `http://${location.hostname}:8010/`,
+    'color-pursuit': '/color-pursuit/',
+    'research-radar': `http://${location.hostname}:8776/`,
+    aerial: `http://${location.hostname}:8011/aerial`,
     'video-agents': `http://${location.hostname}:8000/`,
     sample4geo: `http://${location.hostname}:8025/`,
     crossview: `http://${location.hostname}:8012/`,
+    orthotrack: `http://${location.hostname}:8011/orthotrack`,
     pointmatching: `http://${location.hostname}:8013/`,
+    'roma-v2': `http://${location.hostname}:8014/`,
+    'temporal-survival': 'http://127.0.0.1:8036/',
+    'pointing-atlas': `http://${location.hostname}:8015/`,
+    'describe-atlas': `http://${location.hostname}:8037/`,
 };
 const hostUrl = url => (url ? url.replace('//127.0.0.1:', `//${location.hostname}:`) : url);
 const labels = { ready: 'Running', stopped: 'On demand', starting: 'Starting', error: 'Needs attention', unavailable: 'Unavailable' };
 const icons = {
+    'disaster-explorer': ['m2 8 10-5 10 5-10 5Z', 'm2 12 10 5 10-5', 'm2 16 10 5 10-5'],
+    georefer: ['M3 4h7v16H3Z', 'M14 4h7v16h-7Z', 'circle:6.5,9,1.5', 'circle:17.5,15,1.5', 'M8 10l8 4'],
     'prior-art': ['M11 21H5V3h9l5 5v3M14 3v5h5', 'M8 12h3M8 16h2', 'M19 19l3 3', 'circle:16,16,4'],
-    localization: ['circle:12,12,8', 'circle:12,12,3', 'M12 1v4M12 19v4M1 12h4M19 12h4'],
+    'research-radar': ['circle:12,12,9', 'circle:12,12,5', 'M12 12l7-7'],
+    aerial: ['circle:12,12,8', 'circle:12,12,3', 'M12 1v4M12 19v4M1 12h4M19 12h4'],
     'video-agents': ['M15 5H3v14h12Z', 'm15 9 6-4v14l-6-4Z', 'm7 9 4 3-4 3Z'],
     sample4geo: ['m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2Z', 'M9 3v16M15 5v16', 'M3 12l6-3 6 5 6-4'],
     pointmatching: ['circle:6,7,2.5', 'circle:18,17,2.5', 'M8 8l8 8', 'M4 17h4M16 7h4'],
+    'roma-v2': ['M3 4h7v16H3Z', 'M14 4h7v16h-7Z', 'M7 9l10 6', 'circle:7,9,1', 'circle:17,15,1'],
+    'temporal-survival': ['M3 4v16h18', 'M4 6h5v4h5v4h5v3h2'],
+    'pointing-atlas': ['M3 4h7v16H3Z', 'M14 4h7v16h-7Z', 'circle:7,10,2', 'M7 10l10 5', 'M15 13h4v4h-4Z'],
+    'describe-atlas': ['M3 3h18v13H8l-5 5Z', 'circle:9,9.5,2.5', 'M13 8h5M13 11h4'],
     crossview: ['M2 4h8v16H2Z', 'M14 4h8v16h-8Z', 'm6 11 2-3 2 3', 'm16 13 2 3 2-3'],
+    orthotrack: ['M3 18l5-6 5 3 8-11', 'circle:8,12,2', 'circle:13,15,2', 'M17 4h4v4'],
 };
 const pending = new Map();
 const errors = new Map();
@@ -146,7 +163,7 @@ async function fetchProjects() {
         for (const project of projects) {
             const launch = pending.get(project.id);
             if (!launch || launch.phase !== 'starting') continue;
-            if (project.state === 'ready') complete(project.id, hostUrl(project.url));
+            if (project.state === 'ready') complete(project.id, project.url);
             else if (['error', 'unavailable', 'stopped'].includes(project.state)) {
                 fail(project.id, project.message || 'Startup stopped. Please retry.');
             } else {
@@ -190,7 +207,53 @@ function makeCard(project) {
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     actions.append(button, link);
+    if (project.id === 'roma-v2' && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)) {
+        const study = element('a', 'btn btn-secondary', 'Temporal landmark study');
+        study.href = urls['temporal-survival'];
+        study.target = '_blank';
+        study.rel = 'noopener noreferrer';
+        actions.append(study);
+    }
+    if (['roma-v2', 'temporal-survival'].includes(project.id) && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)) {
+        const story = element('a', 'btn btn-secondary', 'Time Witness · visual field guide');
+        story.href = `${urls['temporal-survival']}time-witness/`;
+        story.target = '_blank';
+        story.rel = 'noopener noreferrer';
+        actions.append(story);
+    }
     card.append(header, description, message, actions);
+    if (project.id === 'pointing-atlas') {
+        const sections = element('nav', 'card-actions');
+        sections.setAttribute('aria-label', 'Pointing Atlas workspaces');
+        sections.style.flexWrap = 'wrap';
+        for (const [view, label] of [
+            ['explore', 'Explore'], ['pipeline', 'Pipeline'], ['attention', 'Attention & Features'],
+            ['geometry', 'Geometry & Camera'], ['evaluations', 'Evaluations'], ['failures', 'Failure Atlas'],
+        ]) {
+            const section = element('a', 'btn btn-secondary', label);
+            section.href = `${urls[project.id]}#${view}`;
+            section.target = '_blank';
+            section.rel = 'noopener noreferrer';
+            sections.append(section);
+        }
+        card.append(sections);
+    }
+    if (project.id === 'describe-atlas') {
+        const sections = element('nav', 'card-actions');
+        sections.setAttribute('aria-label', 'Describe Anything Atlas workspaces');
+        sections.style.flexWrap = 'wrap';
+        for (const [view, label] of [
+            ['describe', 'Describe'], ['represent', 'Representations'], ['versus', 'DAM vs DINO'],
+            ['language', 'Language Atlas'], ['method', 'Method & Data'],
+        ]) {
+            const section = element('a', 'btn btn-secondary', label);
+            section.href = `${urls[project.id]}#ws=${view}`;
+            section.target = '_blank';
+            section.rel = 'noopener noreferrer';
+            sections.append(section);
+        }
+        card.append(sections);
+    }
     document.getElementById('projectsGrid').append(card);
     hubMotion.reveal(card, Math.min(cards.size * 40, 160));
     const nodes = { card, title, description, badge, badgeText, message, button, link };
@@ -269,6 +332,7 @@ function waitingMessage(tab, message) {
 
 function complete(id, url) {
     const launch = pending.get(id);
+    if (url !== urls[id]) url = hostUrl(url);
     if (url !== urls[id]) {
         fail(id, 'The project returned an unexpected address. Please retry.');
         return;
@@ -309,8 +373,8 @@ async function launchProject(id) {
         const data = await request(`/api/projects/${id}/launch`, { method: 'POST' });
         if (data.state === 'ready') {
             project.state = 'ready';
-            project.url = hostUrl(data.url);
-            complete(id, hostUrl(data.url));
+            project.url = data.url;
+            complete(id, project.url);
         } else if (data.state === 'starting') {
             launch.phase = 'starting';
             launch.message = data.message || 'Starting. Your workspace will open automatically.';

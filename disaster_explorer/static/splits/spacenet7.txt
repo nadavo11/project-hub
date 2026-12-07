@@ -1,0 +1,39 @@
+SpaceNet 7 (MUDS) | What is actually held out?
+
+PUBLISHED — The release has a train / public-test layout and no validation set.
+  - train: 60 AOIs (~4 km x 4 km data cubes) with building-footprint labels
+    and persistent building identifiers.
+  - test_public: 20 AOIs, images only. Its labels are not in the open S3 bucket.
+    Scoring was done through the SN7 challenge / leaderboard.
+  - Not published: the remaining 21 of the 101 AOIs (the paper's baseline
+    "tests on the remaining 41 data cubes", i.e. 20 + 21).
+The paper's baselines train on the 60 train cubes (1,424 images). Sources:
+Van Etten et al. 2021, arXiv:2102.04420; spacenet.ai/sn7-challenge; S3 listing
+s3://spacenet-dataset/spacenet/SN7_buildings/ retrieved 24 Nov 2026
+(train: 60 AOI folders; test_public: 20 AOI folders; csvs: train ground truth only).
+Licence: CC BY-SA 4.0.
+
+CONSEQUENCE — Only 60 AOIs are labeled in the open release. Any local
+validation or test score has to come from those 60, and labeled scoring on the
+official test is not reproducible offline.
+
+RECOMMENDED POLICY — sn7-aoi-v1 (42 train / 9 validation / 9 test AOIs)
+  1. Unit of assignment is the whole AOI: all 24 monthly mosaics, labels and
+     derived tracks stay together. Never split months inside an AOI; the
+     building IDs link them, so a month split leaks identities.
+  2. Adjacent AOIs are merged first. AOI folder names end in two tile indices;
+     AOIs whose indices differ by at most 1 in each axis are treated as one place
+     (58 groups from 60 AOIs). This reads the name suffix as a tile grid, an
+     assumption not checked against the geotransforms.
+  3. Groups are ordered by SHA-256 of "sn7-aoi-v1:" + the smallest AOI ID.
+     The first groups fill test (9 AOIs), the next fill validation (9), the rest
+     are training. No seed, no random library.
+  4. test_public stays unscored locally; use it only for leaderboard submission.
+Membership: sn7-aoi-v1.json. Overlap audit (split_audit.py, units, parents and
+places): disjoint, gate "passed on listed identities". Digest, date and building
+checks are unknown. All three roles share Planet 4 m mosaics and the
+same 24-month window.
+
+LIMITS — The assignment is not stratified by region or climate, so score
+variance across 9-AOI roles will be large. Report uncertainty over AOIs, not pixels.
+The assignment was frozen from AOI identifiers only; no imagery or model results were consulted.

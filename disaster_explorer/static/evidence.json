@@ -1,0 +1,296 @@
+{
+ "rows": [
+  {
+   "label": "Pre/post image pairs",
+   "xbd": [
+    "available",
+    "The release pairs RGB satellite chips of the same area before and after an event. Matching scene IDs identify the pair, not homologous pixels."
+   ],
+   "crasar": [
+    "partially available",
+    "The ingested Harlem Heights scene includes satellite captures from 29 April 2021 (pre-Ian) and 3 October 2022 (post-Ian), and a 1 October 2022 UAV mosaic. Other footprints need not have both epochs. Verify overlap; a second platform alone is not a second epoch."
+   ],
+   "aero": [
+    "unavailable",
+    "The inspected release lists post-event cloud patches. RGB and semantic PLYs are two representations of the same patch, not two dates."
+   ]
+  },
+  {
+   "label": "Satellite imagery",
+   "xbd": [
+    "available",
+    "Three-band RGB imagery sourced from Maxar/DigitalGlobe; native pairs support within-area comparison across the event."
+   ],
+   "crasar": [
+    "partially available",
+    "The expanded author release lists 160 satellite GeoTIFFs across its splits, not a satellite capture for every UAV mosaic. Check the selected scene inventory."
+   ],
+   "aero": [
+    "unavailable",
+    "No satellite raster in the inspected author archive; do not substitute an external basemap as a paired observation."
+   ]
+  },
+  {
+   "label": "UAV imagery",
+   "xbd": [
+    "unavailable",
+    "The documented image product is satellite RGB, not an onboard UAV camera view."
+   ],
+   "crasar": [
+    "available",
+    "52 georectified UAV orthomosaics in the release. Each mosaic combines flight images and has map coordinates; it is not a perspective camera frame."
+   ],
+   "aero": [
+    "unavailable",
+    "UAV footage supplied the reconstruction, but the listed release provides RGB attached to 3D points, not the original 2D camera images."
+   ]
+  },
+  {
+   "label": "Crewed-aircraft imagery",
+   "xbd": [
+    "unavailable",
+    "No crewed-aircraft imagery product identified in the xBD release."
+   ],
+   "crasar": [
+    "partially available",
+    "53 crewed-aircraft GeoTIFFs in the inspected release tree. Check the scene's actual files rather than counting every statistics.csv row as an accessible raster."
+   ],
+   "aero": [
+    "unavailable",
+    "The release inventory describes UAV-derived geometry, not a crewed-aircraft imagery layer."
+   ]
+  },
+  {
+   "label": "Raw UAV sequences",
+   "xbd": [
+    "unavailable",
+    "No UAV acquisition sequence in the documented satellite benchmark."
+   ],
+   "crasar": [
+    "unavailable",
+    "The inspected benchmark tree lists map products and annotations, not time-ordered flight frames. Raw photography used by mapping software is a different data product."
+   ],
+   "aero": [
+    "unavailable",
+    "The paper extracts frames from footage. The 133-file Kaggle listing contains PLYs, configuration, labels and code; no image sequence or video. An image sequence used upstream is not an ingested sequence."
+   ]
+  },
+  {
+   "label": "Geographic metadata",
+   "xbd": [
+    "available",
+    "The official download lists GeoTIFFs and separate geotransforms. Native annotations can include footprints in both longitude/latitude and image coordinates. A PNG alone does not establish a map transform."
+   ],
+   "crasar": [
+    "available",
+    "GeoTIFF map transforms and CRS plus pixel and EPSG:4326 building boundaries support geographic overlay. Read each raster's CRS and valid footprint before resampling; a map transform is not camera calibration."
+   ],
+   "aero": [
+    "partially available",
+    "The paper identifies hurricane-affected Florida; files identify Areas 1–8 and local XYZ. A surveyed origin, north/up convention, vertical datum and world transform are not documented in the listed PLY products. The preprint estimates metric scale using a nominal house height."
+   ]
+  },
+  {
+   "label": "Known image correspondence or spatial alignment",
+   "xbd": [
+    "partially available",
+    "The authors transferred pre-event footprints and shifted post-event imagery to reduce polygon drift. Pairs are aligned for comparison; no dense pixel matches, stereo geometry or surveyed tie points are identified."
+   ],
+   "crasar": [
+    "partially available",
+    "Profiles include map georeferencing, shared building_id values across views and manually annotated 2D translation vectors from original map features toward imagery. The vectors align footprints or road vertices, not every pixel of two photos."
+   ],
+   "aero": [
+    "unavailable",
+    "The authors reprojected annotated frames through their SfM model, but the inspected release does not list those frames or feature tracks. Label-to-geometry association between two PLYs is not image-to-3D correspondence."
+   ]
+  },
+  {
+   "label": "3D point clouds",
+   "xbd": [
+    "unavailable",
+    "No point-cloud product identified in the official distribution."
+   ],
+   "crasar": [
+    "derived",
+    "Where a DSM exists, valid height cells can be lifted to a sampled XYZ surface using its transform. This is a computed 2.5D representation, not a native photogrammetric cloud or evidence of hidden surfaces."
+   ],
+   "aero": [
+    "available",
+    "The archive lists 64 RGB patches and 64 companion semantic PLYs across eight areas. Ingested Area 1 patch 1 contains 772,651 native RGB vertices before display subsampling. These are dense SfM/MVS reconstructions, not LiDAR returns."
+   ]
+  },
+  {
+   "label": "DSM / DEM",
+   "xbd": [
+    "unavailable",
+    "No released elevation raster identified. Brightness differences cannot measure surface height."
+   ],
+   "crasar": [
+    "partially available",
+    "29 UAS_DSM rasters for 52 UAS mosaics in the inspected tree. Ingested Harlem Heights has a same-footprint DSM. It models the visible surface, including roofs and vegetation, not bare earth. Check nodata and vertical units."
+   ],
+   "aero": [
+    "derived",
+    "A local height grid can be computed by binning cloud points after choosing an up direction, grid spacing and aggregation rule. No native georeferenced DSM or bare-earth DEM is listed. Empty cells have no observation."
+   ]
+  },
+  {
+   "label": "Camera intrinsics and extrinsics",
+   "xbd": [
+    "unavailable",
+    "Release documentation establishes acquisition metadata and map georeferencing, not a calibrated per-image camera model and pose. Off-nadir angle alone cannot project world points into the original sensor."
+   ],
+   "crasar": [
+    "unavailable",
+    "The orthomosaic's affine transform maps pixels to map coordinates. No calibrated original-frame intrinsics and extrinsics identified in the inspected benchmark."
+   ],
+   "aero": [
+    "unavailable",
+    "SfM estimated per-view parameters during construction. The three COLMAP .ini files configure processing; they are not fitted cameras, per-frame poses or camera-to-cloud transforms."
+   ]
+  },
+  {
+   "label": "6-DoF pose ground truth",
+   "xbd": [
+    "unavailable",
+    "No independently measured query-camera position and orientation in a shared reference frame identified. Image overlap and footprint alignment cannot measure 6-DoF accuracy."
+   ],
+   "crasar": [
+    "unavailable",
+    "Map locations and feature corrections can test 2D alignment, not a drone's trajectory or orientation. No time-matched, independently referenced flight poses identified in this release."
+   ],
+   "aero": [
+    "unavailable",
+    "No reference-frame trajectory, calibrated query images or independent surveyed poses in the enumerated archive. Interactive viewer viewpoints are not observed drone poses."
+   ]
+  },
+  {
+   "label": "Change / damage labels",
+   "xbd": [
+    "available",
+    "Post-event building polygons carry ordinal no/minor/major/destroyed labels plus unclassified cases. A raster mask made from those polygons and a pixel-difference heatmap are derived; neither measures localization stability."
+   ],
+   "crasar": [
+    "available",
+    "View-specific building polygons carry damage classes including unclassified and obscured; UAS road damage and road alignment records also appear in the expanded release. A class may differ across views of one building."
+   ],
+   "aero": [
+    "available",
+    "Point labels distinguish damaged building, undamaged building, road, tree and background. Labels describe visible post-event classes, not measured displacement, per-building ordinal severity or pre/post change."
+   ]
+  },
+  {
+   "label": "Temporal separation",
+   "xbd": [
+    "available",
+    "Pre versus post is explicit. Compute an interval from the two capture_date fields when available, not from the event name."
+   ],
+   "crasar": [
+    "partially available",
+    "statistics.csv includes capture date and PRE/POST fields. Some footprints have several dated revisits, some only a post-event view. Join on actual file identity and validate event/date consistency before calculating an interval."
+   ],
+   "aero": [
+    "unavailable",
+    "Single post-event reconstruction campaign. No second epoch of the same cloud patch identified for elapsed-time or geometric-change measurements."
+   ]
+  },
+  {
+   "label": "Disaster type and geographic coverage",
+   "xbd": [
+    "available",
+    "The full paper reports 19 events, including hurricanes, earthquakes, floods, wildfires, tsunami and volcanic eruption. Event names provide context; the gallery represents only locally indexed scenes."
+   ],
+   "crasar": [
+    "available",
+    "Ten US federally declared events include hurricanes, the Mayfield tornado, Mussett Bayou fire, Kilauea eruption and Champlain Towers collapse. Overlap, acquisition source and DSM coverage vary by site."
+   ],
+   "aero": [
+    "available",
+    "Hurricane Ian (2022), Florida. Eight areas are subdivisions of one disaster, not eight independent hazard events; cross-area testing is not cross-disaster testing."
+   ]
+  }
+ ],
+ "datasets": {
+  "xbd": {
+   "purpose": "Study which mapped buildings and neighborhood patterns remain recognizable across a disaster using paired pre/post satellite observations and Joint Damage Scale annotations.",
+   "strength": "A broad temporal benchmark: the full paper reports 22,068 images, 850,736 building annotations and 19 events. Compare damaged and surviving footprints within a known scene pair rather than comparing unrelated neighborhoods.",
+   "limitation": "Release capabilities are not an assertion that every archive is cached here. The official GeoTIFF/geotransform download is separate from PNG chips. Lighting, viewing angle and residual registration error confound apparent change. No calibrated UAV queries or independent camera poses for a 6-DoF test.",
+   "sources": [
+    "https://xview2.org/dataset",
+    "https://xview2.org/download",
+    "https://arxiv.org/html/1911.09296v1",
+    "https://github.com/DIUx-xView/xView2_baseline",
+    "https://huggingface.co/datasets/ziruihan/xbd_test/tree/361e53f86506e1f221f42a0c0d9619c213220ae5/test"
+   ]
+  },
+  "crasar": {
+   "purpose": "Compare post-disaster drone orthomosaics with existing map features and, where footprints intersect, satellite and crewed-aircraft captures. Inspect local correction vectors instead of assuming uniform registration.",
+   "strength": "The original paper reports 52 UAV mosaics and 21,716 buildings. The expanded release lists 265 image products (52 UAV, 53 crewed, 160 satellite), plus 29 DSMs. Shared building IDs link observations; view IDs distinguish labels. These are release counts, not local scene counts.",
+   "limitation": "A shared place name does not establish a paired epoch or pixel alignment. Check actual assets, footprints, nodata and acquisition dates. View-dependent label disagreements are documented. Camera-frame data and independent poses are prerequisites for flight-localization evaluation.",
+   "sources": [
+    "https://huggingface.co/datasets/CRASAR/CRASAR-U-DROIDs",
+    "https://huggingface.co/datasets/CRASAR/CRASAR-U-DROIDs/tree/5b7d32ca39ec441edcf79390c04ff61a34763417",
+    "https://huggingface.co/datasets/CRASAR/CRASAR-U-DROIDs/blob/5b7d32ca39ec441edcf79390c04ff61a34763417/statistics.csv",
+    "https://arxiv.org/html/2407.17673v1",
+    "https://doi.org/10.17603/ds2-fqy5-n314",
+    "https://arxiv.org/abs/2505.08117"
+   ]
+  },
+  "aero": {
+   "purpose": "Inspect post-hurricane 3D structures and their semantic annotations. Compare RGB and semantic views of the same geometry to distinguish visible damage from a change in viewing angle.",
+   "strength": "The published file listing contains 128 PLYs forming 64 RGB/semantic pairs in eight areas. The author utility transfers labels by nearest-neighbor matching; a displayed subset or downsample is not a new independent observation.",
+   "limitation": "The enumerated archive includes PLYs, three configuration files, code and a label key. Original frames, solved camera models, surveyed georeferencing and pre-event geometry are not listed. Approximate local scale is not a geodetic accuracy claim. A dated historical map, calibrated query images and independently referenced poses would be needed for a 6-DoF evaluation.",
+   "sources": [
+    "https://github.com/BinaLab/3DAeroRelief",
+    "https://www.kaggle.com/datasets/nhuttranthaile/3daerorelief/versions/9",
+    "https://api.kaggle.com/v1/datasets/list/nhuttranthaile/3daerorelief?pageSize=200",
+    "https://doi.org/10.1038/s41597-026-07341-w",
+    "https://arxiv.org/html/2509.11097v1"
+   ]
+  }
+ },
+ "reference": [
+  {
+   "id": "leaving-the-city",
+   "name": "Leaving the City (ECCV 2026)",
+   "kind": "Aerial cross-season localization",
+   "purpose": "The closest match to our aerial-localization research: repeated UAV flights over 2022–2024 spanning three seasons, archived orthophotos, semantic terrain masks and precise 6-DoF ground truth. It tests directly whether a query taken in a changed terrain state can still be localized against old reference imagery.",
+   "strength": "Provides what the disaster collections lack: calibrated queries with independent 6-DoF poses, plus an archived orthophoto as the reference map. Seasonal change in unstructured terrain is the controlled variable.",
+   "limitation": "Seasonal and vegetation change is not disaster damage; do not read results as robustness to destroyed structures. Counts, licence and the official split come from the dataset's own release. The chapter is paywalled (Springer LNCS, Computer Vision – ECCV 2026), so none of those details were verified here.",
+   "split": "Not verified. The paper and release were not retrievable. Recommended: use the authors' published partition if one exists; otherwise hold out whole flights/areas, never individual frames, and keep each flight's orthophoto, masks and poses with its parent. See split protocols.",
+   "sources": [
+    "https://doi.org/10.1007/978-3-032-37261-1_7",
+    "https://publica.fraunhofer.de/handle/publica/526180"
+   ]
+  },
+  {
+   "id": "mtgl40-5",
+   "name": "MTGL40-5",
+   "kind": "Multi-temporal satellite geo-localization",
+   "purpose": "Satellite imagery of 40 geographic locations across five acquisition years between 2014 and 2022. Particularly good for the year-slider and for evaluating age-dependent retrieval degradation (the “cross-time challenge”).",
+   "strength": "Each location is imaged in five years, so the same landmark can be compared across a known time gap. Key-image patches serve as queries and original-image patches as the database; coordinates of the original image are provided in label.txt. Patch sizes 1024, 2048 and 4096 are distributed.",
+   "limitation": "Not a drone-to-satellite correspondence benchmark: queries are satellite crops, not oblique or UAV views, and there is no 6-DoF pose. Distribution is through a Baidu Pan link.",
+   "split": "No official train/validation/test partition is published; the release is organised per location as query/ and support/ (database) folders for five phases. Recommended: split by whole location (never by year or patch) and treat year as the evaluation axis.",
+   "sources": [
+    "https://www.mdpi.com/2072-4292/15/17/4229",
+    "https://doi.org/10.3390/rs15174229",
+    "https://github.com/TangXu-Group/Geo_localization_dataset_MTGL40-5"
+   ]
+  },
+  {
+   "id": "spacenet7",
+   "name": "SpaceNet 7 (MUDS)",
+   "kind": "Monthly satellite time series",
+   "purpose": "Approximately 24 monthly Planet mosaics for each of 101 locations with building-footprint annotations and persistent building identifiers. Excellent for time-lapses of construction and demolition.",
+   "strength": "2,389 observations, about 41,000 km² and 11 million building polygons. Each building keeps one identifier across months, so appearance and disappearance can be tracked.",
+   "limitation": "Approximately 4 m resolution is too coarse for fine-grained keypoint matching (mean building ≈ 190 m²). Planet mosaics, not drone views; no poses. Licence CC BY-SA 4.0. Label fidelity exceeds image resolution.",
+   "split": "Official: 60 labeled train AOIs and 20 public-test AOIs (images only), with the remaining 21 AOIs of the 101 not published. No validation partition. Recommended: grouped train/validation/test of whole AOIs drawn from the 60 labeled AOIs.",
+   "sources": [
+    "https://spacenet.ai/sn7-challenge/",
+    "https://arxiv.org/abs/2102.04420",
+    "https://registry.opendata.aws/spacenet/"
+   ]
+  }
+ ]
+}

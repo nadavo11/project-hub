@@ -1,0 +1,23 @@
+{
+  "items": {
+    "sequence": ["feasible but missing", "The paper reports extracting 1920 × 1080 frames from CRASAR Hurricane Ian footage. Figure 3 shows examples, not an ordered sequence or patch-to-frame index. The linked Dropbox's eight folders list 128 PLY files only."],
+    "intrinsics": ["feasible but missing", "The repository sets ImageReader.camera_model = RADIAL. This selects a distortion model; it supplies no solved focal length, principal point or distortion coefficients."],
+    "poses": ["feasible but missing", "The paper used SfM camera matrices to project labels. Neither the repository nor the 133-member v9 deposit includes cameras.bin, images.bin, their text equivalents, feature tracks or a camera-to-patch transformation."],
+    "geometry": ["reconstructed", "The downloadable, author-reconstructed RGB and semantic PLYs are real dense geometry. Approximate scale comes from an assumed house height; the local axes are not an independently surveyed metric frame."],
+    "groundTruth": ["unavailable", "No survey control, independent trajectory, checkpoints or absolute pose accuracy accompanies the inspected files."],
+    "preMap": ["unavailable", "No pre-event raster or verified patch footprint. Florida aerial archives cannot be linked to a particular local point cloud from the disaster name."],
+    "postMap": ["unavailable", "No georeferenced post-event orthophoto located for a verified patch. A rendered top view of the cloud is not an observed orthophoto."],
+    "damage": ["officially available", "The separate semantic PLYs carry five published point classes, including damaged and non-damaged buildings. They are not building-instance damage grades."],
+    "georef": ["unavailable", "Only Hurricane Ian in Florida is verified at event level. No published patch-specific coordinate reference system, footprint or geodetic transform was found; no overlap is asserted."],
+    "movingDrone": ["feasible but missing", "Useful as labeled post-event geometry. Evaluation requires matching original images, calibration and poses expressed in the retained patch frame, plus independently validated references."]
+  },
+  "sources": [
+    "https://www.nature.com/articles/s41597-026-07341-w",
+    "https://www.nature.com/articles/s41597-026-07341-w/figures/3",
+    "https://github.com/BinaLab/3DAeroRelief/tree/39c6709daa2e72a03b0a2221bc169131bc5213c7",
+    "https://www.kaggle.com/datasets/nhuttranthaile/3daerorelief/versions/9",
+    "https://www.dropbox.com/scl/fo/591kalyu9x3hea0vxqota/AC6iCldjaaDgy0m4gLALqFs?rlkey=we9vlfigv720laws6a04fybfz&dl=0",
+    "https://arxiv.org/abs/2308.14577"
+  ],
+  "accessRequest": "Draft only, not sent. To the 3DAeroRelief corresponding author (maryam@lehigh.edu, as listed in the author deposit): could you share authorized development-area source frame IDs/timestamps and imagery, the solved COLMAP sparse model, and each released patch's scale, rotation, translation, and CRS or control points? Please specify permissions, limits on redistribution, and whether independent checkpoints exist. We will not assume video rights from the point-cloud license."
+}

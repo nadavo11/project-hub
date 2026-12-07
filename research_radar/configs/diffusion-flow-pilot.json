@@ -1,0 +1,35 @@
+{
+  "question": "Can an inference-only mechanism accelerate existing diffusion and flow-matching checkpoints at matched output quality, beyond established solvers, caching, extrapolation and guidance reuse, without training or distillation?",
+  "queries": [
+    "training free diffusion flow matching acceleration",
+    "diffusion transformer caching error accumulation adaptive",
+    "flow matching adaptive solver inference acceleration",
+    "diffusion feature extrapolation TaylorSeer",
+    "diffusion guidance cache reuse training free",
+    "diffusion caching acceleration 2026"
+  ],
+  "max_papers": 25,
+  "max_requests": 85,
+  "time_budget_seconds": 3600,
+  "agent_timeout_seconds": 600,
+  "api_budget_usd": 0,
+  "compute_budget_hours": 0,
+  "search_depth": 1,
+  "agent_enabled": true,
+  "date_to": "2026-11-11",
+  "venues": ["ICLR", "ICML", "NeurIPS", "CVPR", "ICCV", "ECCV"],
+  "constraints": [
+    "New campaign, independent of all drone-localization work. Target existing image-generation diffusion and flow-matching checkpoints; video methods are relevant competing mechanisms, not automatically comparable benchmarks.",
+    "Training-free means no finetuning, distillation, retraining, learned gates, optimized adapters or checkpoint modification. Distinguish hand-set thresholds and per-run state from data-fitted calibration.",
+    "No GPU jobs, model training, bulk model downloads or expensive benchmarks are authorized. CPU-only mathematical diagnostics may falsify a proposed mechanism but cannot establish image quality or practical speedup.",
+    "Keep discovery bounded to about twenty papers initially and at most twenty-five including adversarial follow-up. Include both numerical solvers and network-evaluation caching; do not call reduced network evaluations measured wall-clock acceleration.",
+    "First identify published measured failures, source locations and competing explanations. Clearly distinguish published observations, coordinator inference, and independently measured results.",
+    "Produce at least eight distinct evidence-linked tensions and at most three technically distinct candidate mechanisms. Do not equate an omitted experiment with fatal prior-art overlap.",
+    "Each candidate needs exact state variables, equations or executable update rules, full-evaluation and reuse triggers, computational overhead, and a falsifiable prediction unavailable from its closest established baseline. No generic controller-plus-cache combinations.",
+    "Audit against DeepCache, Delta-DiT, FORA, PAB, FasterCache, TeaCache, AdaCache, ToCa, TaylorSeer and relevant newer work when source evidence is available. Solvers must confront DDIM, DPM-Solver++, UniPC, DEIS, EDM and adaptive ODE methods as applicable.",
+    "Distinguish exact reparameterizations of diffusion/flow ODEs from valid cross-model acceleration. CFG, stochastic sampling, state-dependent evaluation error, spatial heterogeneity and wall-clock overhead are possible confounds, not assumed discoveries.",
+    "Use matched-quality and matched-latency comparisons, shared seeds/prompts/checkpoints, solver-only and cache-only controls, and untouched held-out prompts. No cherry-picked visual examples or speedup claims across incompatible hardware/settings.",
+    "Novelty remains unresolved unless substantive mechanism-level differences survive independent auditing. No proof of novelty from a failed search. Preserve rejected and technically incomplete hypotheses with specific reasons.",
+    "All experiments remain planned until actually executed. No automatic scientific GO, GPU authorization, or claim of publication readiness."
+  ]
+}

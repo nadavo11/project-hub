@@ -10,8 +10,16 @@ HOME = Path.home()
 
 # id -> (display name, directory). Ids are the only thing the client may send.
 PROJECTS = {
+    "disaster-explorer": ("Dataset Explorer", Path(__file__).resolve().parent / "disaster_explorer"),
     "localization": ("Localization", HOME / "localization-models"),
+    "aerial": ("Drone & Aerial", HOME / "localization-models"),
     "crossview": ("Drone & Aerial Explorer", HOME / "localization-models"),
+    "orthotrack": ("OrthoTrack / OrthoLoc", HOME / "localization-models"),
+    "roma-v2": ("RoMa v2 Failure Atlas", HOME / "pointmatch-atlas"),
+    "temporal-survival": ("Temporal Feature Survival Atlas", HOME / "pointmatch-atlas/temporal_survival"),
+    "pointing-atlas": ("Pointing Atlas", HOME / "pointing-atlas"),
+    "describe-atlas": ("Describe Anything Atlas", HOME / "describe-atlas"),
+    "georefer": ("GeoRefer", HOME / "georefer"),
     "video-agents": (
         "Video Agents",
         HOME / ".copilot/session-state/0bf05d14-ae18-4935-a27f-f7e87de03910"

@@ -1,0 +1,28 @@
+{
+  "items": {
+    "sequence": ["officially available", "Eight native 4000 × 3000 training stills ordered by EXIF DateTimeOriginal, 2018-10-13 13:50:45–13:51:05; UTC offset absent. XMP CreateDate/ModifyDate instead report 2014-10-13. Numeric IDs have a gap. No continuous video, known flight ID or independently synchronized timeline."],
+    "intrinsics": ["feasible but missing", "DJI FC220 EXIF reports 4.7 mm. DJI XMP supplies CalibratedFocalLength and optical center X/Y; a verified full camera model, distortion and independent calibration are not supplied."],
+    "poses": ["reconstructed", "Three camera transforms were estimated from overlapping photographs in an arbitrary-scale local frame. EXIF GPS and gimbal telemetry are available separately. No independent or geographically validated optical poses."],
+    "geometry": ["reconstructed", "A three-view SfM trial recovered 162 sparse points. Neither the local model nor its baseline is in surveyed metres. The native release supplies no depth, DSM or mesh."],
+    "groundTruth": ["unavailable", "No independent surveyed camera poses, checkpoints, per-pixel ground coordinates or localization accuracy. Human class labels are semantic truth only."],
+    "preMap": ["externally sourced", "USDA NAIP, 24 October 2017. All eight camera centers project to valid pixels on the installed 384 × 320 m reference."],
+    "postMap": ["externally sourced", "NOAA Hurricane Michael Flight A, 11 October 2018. The same 1 m map grid covers all eight camera centers; exact camera-to-ground pixel correspondence is unverified."],
+    "damage": ["officially available", "Paired native class-ID PNGs cover 11 values (0–10), including four building-damage levels, blocked and clear roads. The official descriptor, not README list order, supplies the numeric class mapping."],
+    "georef": ["officially available", "All eight originals contain EXIF latitude/longitude and altitude. DJI XMP supplies altitude and attitude, but not latitude/longitude on this subset. Bounds are camera centers only, not spatial coverage, footprints or proof of cross-dataset alignment."],
+    "movingDrone": ["feasible but missing", "A real drone query and both dated maps are frozen for the PointMatch inference consumers. The posed MovingDrone benchmark still lacks independent metric poses, calibrated projection and verified endpoints."]
+  },
+  "sources": [
+    "https://doi.org/10.6084/m9.figshare.22825511.v1",
+    "https://doi.org/10.6084/m9.figshare.22826606.v1",
+    "https://doi.org/10.6084/m9.figshare.c.6647354.v1",
+    "https://doi.org/10.6084/m9.figshare.22826369.v1",
+    "https://doi.org/10.6084/m9.figshare.22826459.v1",
+    "https://doi.org/10.1038/s41597-023-02799-4",
+    "https://github.com/BinaLab/RescueNet-A-High-Resolution-Post-Disaster-UAV-Dataset-for-Semantic-Segmentation/blob/c46580d72fb5b2f3ad7bb624e3c1dc42975a043f/README.md",
+    "https://storms.ngs.noaa.gov/storms/michael/index.html",
+    "https://planetarycomputer.microsoft.com/api/stac/v1/collections/naip/items/fl_m_2908505_ne_16_1_20171024_20180123",
+    "https://creativecommons.org/publicdomain/zero/1.0/",
+    "https://creativecommons.org/licenses/by-nc-nd/4.0/"
+  ],
+  "accessRequest": "Draft only — ask the RescueNet maintainers which release terms apply (Figshare CC0 versus repository CC BY-NC-ND 4.0), and whether flight identifiers, clock offsets, camera calibration, geodetic conventions or independently surveyed control can be shared for the selected training images."
+}

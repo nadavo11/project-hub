@@ -1,0 +1,52 @@
+{
+  "items": {
+    "sequence": [
+      "officially available",
+      "Five consecutive-in-run original JPEGs across two crewed flights (two and three frames); not UAV or uninterrupted video."
+    ],
+    "intrinsics": [
+      "officially available",
+      "Per-frame NOAA OSSIM camera sidecars supply focal length, principal point, pixel pitch and distortion coefficients. Original EXIF retained."
+    ],
+    "poses": [
+      "officially available",
+      "Source OSSIM Applanix UTM models specify platform position, omega/phi/kappa, boresight and ground corners. Not an independently validated pose trajectory."
+    ],
+    "geometry": [
+      "unavailable",
+      "No local native depth, DSM, point cloud or mesh. Flight ground quadrilaterals are not 3D geometry."
+    ],
+    "groundTruth": [
+      "unavailable",
+      "No independently surveyed control, camera reference or validated point correspondence in this import."
+    ],
+    "preMap": [
+      "externally sourced",
+      "Three georeferenced historical epochs, 1968 Lee County/FDEP scanned film and 2017/2020 FDOT orthophotos. Linked from FDOT, not NOAA-owned observations."
+    ],
+    "postMap": [
+      "officially available",
+      "Verified nonempty September 2022 RGBA ortho crops from NOAA NGS Ian flight GeoTIFFs."
+    ],
+    "damage": [
+      "unavailable",
+      "No damage labels; visible change is not ground truth. Related CRASAR surveys carry their own annotations."
+    ],
+    "georef": [
+      "officially available",
+      "Both footprints have 0.25 m north-up UTM 17N grids, WGS84 degree bounds and measured valid overlap with the parent UAS survey. Output spacing is not accuracy."
+    ],
+    "movingDrone": [
+      "feasible but missing",
+      "Crewed views only. Could study aerial map registration, but no raw UAV sequence or independent 6-DoF reference/evaluation split."
+    ]
+  },
+  "sources": [
+    "https://storms.ngs.noaa.gov/storms/ian/index.html",
+    "https://www.fisheries.noaa.gov/inport/item/67923",
+    "https://storms.ngs.noaa.gov/storms/ian/services/index.json",
+    "https://noaa-eri-pds.s3.amazonaws.com/2022_Hurricane_Ian/downloads/20220930d_jpgs.tar",
+    "https://noaa-eri-pds.s3.amazonaws.com/2022_Hurricane_Ian/downloads/20220929a_jpgs.tar"
+  ],
+  "blocker": "No independent 3D/pose truth or raw UAV sequence."
+}

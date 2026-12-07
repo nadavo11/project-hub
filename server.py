@@ -19,17 +19,19 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import CookieError, SimpleCookie
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 from urllib.request import ProxyHandler, build_opener
 
 from agent_chat import AgentConflict, AgentStore
 from projects import add_project, check_project, load_custom, project_context, registry
 from issues import IssueConflict, IssueStore, issue_request, parse_ai_report
+from log import PROTOCOL, LogConflict, LogStore
 
 
 ROOT = Path(__file__).resolve().parent
 HOME = Path.home()
 PRIOR_ART_ROOT = HOME / "Documents/prior-art"
+COLOR_REPORT = ROOT / "data/color-pursuit-public"
 PRIOR_ART = PRIOR_ART_ROOT / "visual-localization-review.html"
 LOCALIZATION = HOME / "localization-models"
 SAMPLE4GEO = HOME / "sample4geo-atlas"
@@ -59,6 +61,8 @@ class LaunchError(Exception):
 
 
 class ManagedApp:
+    launch_path = ""
+
     def __init__(
         self, project, app_id, name, description, port, health_path, signature
     ):
@@ -114,7 +118,7 @@ class ManagedApp:
             "description": self.description,
             "state": state,
             "message": message,
-            "url": self.url if state == "ready" else None,
+            "url": self.url + self.launch_path if state == "ready" else None,
         }
 
     def launch(self):
@@ -125,7 +129,7 @@ class ManagedApp:
                 return {"state": "starting", "url": None, "message": self.message}
             if self.healthy():
                 self.state = "ready"
-                return {"state": "ready", "url": self.url, "message": "Ready to open."}
+                return {"state": "ready", "url": self.url + self.launch_path, "message": "Ready to open."}
             if not self.project.is_dir():
                 raise LaunchError(f"Project not found at {self.project}.")
             if self.port_busy():
@@ -278,12 +282,36 @@ class ResearchRadarApp(ManagedApp):
         return [sys.executable, "-m", "research_radar", "serve", "--port", str(self.port)]
 
 
+class GeoReferApp(ManagedApp):
+    def setup_commands(self):
+        return []
+
+    def start_command(self):
+        return ["bash", str(self.project / "launch.sh")]
+
+
+class DisasterExplorerApp(ManagedApp):
+    def setup_commands(self):
+        return []
+
+    def start_command(self):
+        return [sys.executable, "serve.py", "--host", BIND_HOST, "--port", str(self.port)]
+
+
+class TemporalSurvivalApp(ManagedApp):
+    def setup_commands(self):
+        return []
+
+    def start_command(self):
+        return ["python3", "serve.py", "--port", str(self.port)]
+
+
 class Launcher:
     def __init__(
         self,
         project=LOCALIZATION,
         prior_art=PRIOR_ART,
-        port=8010,
+        port=8011,
         video_project=VIDEO_AGENTS,
         prior_art_root=PRIOR_ART_ROOT,
         sample4geo_project=SAMPLE4GEO,
@@ -291,6 +319,24 @@ class Launcher:
         self.prior_art = Path(prior_art)
         self.prior_art_root = Path(prior_art_root)
         self.apps = {
+            "disaster-explorer": DisasterExplorerApp(
+                ROOT / "disaster_explorer",
+                "disaster-explorer",
+                "Dataset Explorer",
+                "Compare disaster imagery, damage annotations and post-disaster geometry against historical reference data.",
+                8796,
+                "api/health",
+                {"status": "ok", "app": "disaster-explorer"},
+            ),
+            "georefer": GeoReferApp(
+                HOME / "georefer",
+                "georefer",
+                "GeoRefer",
+                "Can language locate the same physical point across views? Play, replay, and compare four controlled conditions.",
+                8016,
+                "api/health",
+                {"status": "ok", "project": "georefer"},
+            ),
             "research-radar": ResearchRadarApp(
                 ROOT,
                 "research-radar",
@@ -300,11 +346,11 @@ class Launcher:
                 "api/health",
                 {"status": "ok", "app": "research-radar", "gpu_execution": False},
             ),
-            "localization": ManagedApp(
+            "aerial": AerialApp(
                 project,
-                "localization",
-                "Localization",
-                "Open the localization workbench, datasets, and experiments.",
+                "aerial",
+                "Drone & Aerial",
+                "Explore drone and aerial datasets, coarse localization, diagnostics, and general experiments.",
                 port,
                 "api/health",
                 {"status": "ok", "research_only": True},
@@ -336,12 +382,57 @@ class Launcher:
                 "api/health",
                 {"project": "PointMatch Atlas"},
             ),
+            "roma-v2": RomaFailureApp(
+                HOME / "pointmatch-atlas",
+                "roma-v2",
+                "RoMa v2 Failure Atlas",
+                "Inspect dense correspondences, model stages, uncertainty, and historical reference failures.",
+                8014,
+                "api/health",
+                {"status": "ok", "project": "RoMa v2 Failure Atlas"},
+            ),
+            "temporal-survival": TemporalSurvivalApp(
+                HOME / "pointmatch-atlas/temporal_survival",
+                "temporal-survival",
+                "Temporal Feature Survival Atlas",
+                "Inspect which image features survive across historical aerial observations.",
+                8036,
+                "api/health",
+                {"status": "ok", "project": "Temporal Feature Survival Atlas"},
+            ),
+            "pointing-atlas": PointingAtlasApp(
+                HOME / "pointing-atlas",
+                "pointing-atlas",
+                "Pointing Atlas",
+                "Inspect GAGeo object grounding, native representations, camera geometry, and evaluated failures.",
+                8015,
+                "api/health",
+                {"status": "ok", "project": "Pointing Atlas"},
+            ),
+            "describe-atlas": DescribeAtlasApp(
+                HOME / "describe-atlas",
+                "describe-atlas",
+                "Describe Anything Atlas",
+                "Point at any orthophoto region, read DAM-3B descriptions, inspect its internal representations against DINOv2, and map how much spatial information survives in language.",
+                8037,
+                "api/health",
+                {"status": "ok", "project": "Describe Anything Atlas"},
+            ),
             "crossview": CrossviewApp(
                 project,
                 "crossview",
                 "Drone & Aerial Explorer",
                 "Switch UAV datasets, search full reference maps, and inspect matches, landmarks and model evidence.",
                 8012,
+                "api/health",
+                {"status": "ok", "research_only": True},
+            ),
+            "orthotrack": OrthoTrackApp(
+                project,
+                "orthotrack",
+                "OrthoTrack / OrthoLoc",
+                "Inspect OrthoTrack and OrthoLoc tracking, historical experiments, imagery, matches, and evaluations.",
+                port,
                 "api/health",
                 {"status": "ok", "research_only": True},
             ),
@@ -352,6 +443,10 @@ class Launcher:
             self.prior_art.is_file() and (self.prior_art_root / "index.html").is_file()
         )
         return [
+            *([{"id": "color-pursuit", "name": "Color Studio",
+                "description": "Where the outline goes: artist-directed lost edges.",
+                "state": "ready", "message": "Report, gallery and study protocol.",
+                "url": "/color-pursuit/"}] if (COLOR_REPORT / "index.html").is_file() else []),
             {
                 "id": "prior-art",
                 "name": "Prior Art",
@@ -366,6 +461,10 @@ class Launcher:
         ]
 
     def launch(self, project_id):
+        if project_id == "color-pursuit" and (COLOR_REPORT / "index.html").is_file():
+            return {"state": "ready", "url": "/color-pursuit/", "message": "Ready to read."}
+        if project_id == "localization":
+            project_id = "aerial"
         if project_id == "prior-art":
             if (
                 not self.prior_art.is_file()
@@ -492,8 +591,29 @@ class Sample4GeoApp(SystemdApp):
     service_name = "sample4geo-atlas.service"
 
 
+class RomaFailureApp(SystemdApp):
+    service_name = "roma-v2-atlas.service"
+
+
+class PointingAtlasApp(SystemdApp):
+    service_name = "pointing-atlas.service"
+
+
+class DescribeAtlasApp(SystemdApp):
+    service_name = "describe-atlas.service"
+
+
 class CrossviewApp(SystemdApp):
     service_name = "atlas-crossview.service"
+
+
+class OrthoTrackApp(SystemdApp):
+    service_name = "atlas-orthotrack.service"
+    launch_path = "orthotrack"
+
+
+class AerialApp(OrthoTrackApp):
+    launch_path = "aerial"
 
 
 def task_request(task, lst, siblings, project=""):
@@ -920,6 +1040,8 @@ class HubServer(ThreadingHTTPServer):
         self.workspace = workspace or Workspace(workspace_path)
         self.agents = AgentStore(self.workspace.path.parent / "agents")
         self.issues = IssueStore(self.workspace.path.parent / "issues.json")
+        self.log = LogStore(self.workspace.path.parent / "log.json", self.workspace.path.parent / "log-assets")
+        self.log_sync_lock = threading.Lock()
         self.agent_login_lock = threading.Lock()
         self.agent_login_failures = {}
 
@@ -962,6 +1084,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self._issues_route("GET"):
             return
+        if self._log_route("GET"):
+            return
+        if path.startswith("/log-assets/"):
+            self._send_log_asset(path.removeprefix("/log-assets/"))
+            return
         if path == "/api/health":
             self._send(200, {"status": "ok", "app": "project-hub"})
         elif path == "/api/projects":
@@ -977,6 +1104,10 @@ class Handler(BaseHTTPRequestHandler):
                 chat_states = {str(k): v for k, v in self.server.agents.indicators().items()}
             except sqlite3.Error:
                 chat_states = {}
+            try:
+                self._sync_log()
+            except (sqlite3.Error, OSError):
+                pass
             self._send(200, {**self.server.workspace.snapshot(), "ai_tasks": ai_tasks, "chat_states": chat_states})
         elif path == "/api/workspace/trash":
             self._send(200, {"items": self.server.workspace.snapshot()["trash"]})
@@ -1006,9 +1137,12 @@ class Handler(BaseHTTPRequestHandler):
                 "/agent-chat.js": (
                     ROOT / "static/agent-chat.js", "text/javascript; charset=utf-8",
                 ),
+                "/notify.js": (ROOT / "static/notify.js", "text/javascript; charset=utf-8"),
                 "/projects.js": (ROOT / "static/projects.js", "text/javascript; charset=utf-8"),
                 "/issues.js": (ROOT / "static/issues.js", "text/javascript; charset=utf-8"),
                 "/issues.css": (ROOT / "static/issues.css", "text/css; charset=utf-8"),
+                "/log.js": (ROOT / "static/log.js", "text/javascript; charset=utf-8"),
+                "/log.css": (ROOT / "static/log.css", "text/css; charset=utf-8"),
                 "/styles.css": (ROOT / "static/styles.css", "text/css; charset=utf-8"),
                 "/agent-chat.css": (ROOT / "static/agent-chat.css", "text/css; charset=utf-8"),
                 "/prior-art/": (
@@ -1020,6 +1154,17 @@ class Handler(BaseHTTPRequestHandler):
                     "text/html; charset=utf-8",
                 ),
             }
+            if path.startswith("/vendor/katex/"):
+                vendor = (ROOT / "static/vendor/katex").resolve()
+                vendor_file = (vendor / path.removeprefix("/vendor/katex/")).resolve()
+                if vendor_file.is_relative_to(vendor) and vendor_file.is_file() and vendor_file.suffix in {".js", ".css", ".woff2"}:
+                    kind = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2"}[vendor_file.suffix]
+                    files[path] = (vendor_file, kind)
+            if path.startswith("/color-pursuit/"):
+                relative = path.removeprefix("/color-pursuit/") or "index.html"
+                report_file = (COLOR_REPORT / relative).resolve()
+                if report_file.is_relative_to(COLOR_REPORT.resolve()) and report_file.is_file():
+                    files[path] = (report_file, mimetypes.guess_type(report_file.name)[0] or "application/octet-stream")
             survey = (
                 self.server.launcher.prior_art_root / "coarse-geo-localization-survey"
             )
@@ -1187,17 +1332,27 @@ class Handler(BaseHTTPRequestHandler):
             if not self._agent_authenticated():
                 self._send(401, {"error": "Unlock Agent chat with the operator key first."})
                 return True
+            if parts == ["api", "agents", "backends"] and method == "GET":
+                self._send(200, {"backend": store.backend, "backends": store.backends()})
+                return True
             if parts == ["api", "agents", "models"] and method == "GET":
-                self._send(200, {"models": store.models()})
+                backend = parse_qs(urlsplit(self.path).query).get("backend", [None])[0]
+                self._send(200, {
+                    "models": store.models(backend),
+                    "backend": store.backend,
+                    "backends": store.backends(),
+                })
                 return True
             if len(parts) == 5 and parts[:3] == ["api", "agents", "projects"] and parts[4] == "astra" and method == "POST":
+                body = self._json_body()
+                body = body if isinstance(body, dict) else {}
                 names = {row["id"]: row["name"] for row in registry()}
                 if parts[3] not in names:
                     raise ValueError("Unknown project.")
                 channel = store.hosting_channel({row["id"] for row in self.server.workspace.list("channels")})
                 if channel is None:
                     raise AgentConflict("Turn on AI in a channel's Agent chat first (the heart channel).")
-                thread = store.ensure_astra(channel, parts[3], names[parts[3]])
+                thread = store.ensure_astra(channel, parts[3], names[parts[3]], body.get("backend", ""))
                 self._send(200, {"thread": thread["id"], "channel": thread["channel"], "created": thread["created"]})
                 return True
             if parts == ["api", "agents", "projects"] and method == "POST":
@@ -1216,9 +1371,9 @@ class Handler(BaseHTTPRequestHandler):
                 key = add_project(body.get("name"), body.get("directory"), body.get("description", ""))
                 name = next(row["name"] for row in registry() if row["id"] == key)
                 if agent["mode"] == "existing":
-                    thread = store.attach_agent(agent["thread"], key, "astra")
+                    thread = store.attach_agent(agent["thread"], key, "astra", agent.get("backend", ""))
                 else:
-                    thread = store.create_astra(channel, key, name)
+                    thread = store.create_astra(channel, key, name, agent.get("backend", ""))
                 self._send(201, {"project": {"id": key, "name": name}, "thread": thread["id"]})
                 return True
             if parts == ["api", "agents", "issues", "ai-add"] and method == "POST":
@@ -1244,7 +1399,7 @@ class Handler(BaseHTTPRequestHandler):
                     -issue["number"], channel, "✨ Issue: " + issue["title"], issue_request(
                         issue, self.server.issues.list(),
                         [f"{app.name}: {app.project}" for app in self.server.launcher.apps.values()],
-                        str(ROOT)), project)
+                        str(ROOT)), project, body.get("backend", ""))
                 self._send(200, {**result, "issue": issue["number"]})
                 return True
             if len(parts) < 4 or not parts[3].isdigit():
@@ -1252,6 +1407,8 @@ class Handler(BaseHTTPRequestHandler):
                 return True
             item_id = int(parts[3])
             if parts[2] == "tasks" and parts[4:] == ["ai-complete"] and method == "POST":
+                body = self._json_body()
+                body = body if isinstance(body, dict) else {}
                 workspace = self.server.workspace
                 task = next((row for row in workspace.list("todos") if row["id"] == item_id), None)
                 if not task:
@@ -1272,7 +1429,7 @@ class Handler(BaseHTTPRequestHandler):
                 siblings = [row for row in workspace.list("todos") if row["list"] == task["list"]][:20]
                 title = "✨ Task: " + task["text"]
                 self._send(200, store.start_task(
-                    item_id, channel, title, task_request(task, lst, siblings, project), project))
+                    item_id, channel, title, task_request(task, lst, siblings, project), project, body.get("backend", "")))
                 return True
             if parts[2] == "channels":
                 if item_id not in {row["id"] for row in self.server.workspace.list("channels")}:
@@ -1306,6 +1463,9 @@ class Handler(BaseHTTPRequestHandler):
                     return True
                 if parts[4:] == ["stop"] and method == "POST":
                     self._send(200, store.stop(item_id))
+                    return True
+                if len(parts) == 7 and parts[4] == "watches" and parts[5].isdigit() and parts[6] == "cancel" and method == "POST":
+                    self._send(200, store.cancel_watch(item_id, int(parts[5])))
                     return True
             self._send(404, {"error": "Not found."})
         except AgentConflict as error:
@@ -1388,6 +1548,110 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(405, {"error": "Method not allowed."})
 
+    def _send_log_asset(self, relative):
+        """Serve a log image as an inert document: never executable, never outside the asset directory."""
+        file = self.server.log.asset_file(unquote(relative))
+        if file is None or not file.is_file():
+            self._send(404, {"error": "Not found."})
+            return
+        content_type = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
+        self._send(200, file.read_bytes(), content_type, {
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
+        })
+
+    def _sync_log(self):
+        """Apply log-json entries from finished agent replies; the hub is the only log writer."""
+        log = self.server.log
+        if not self.server.log_sync_lock.acquire(blocking=False):
+            return
+        try:
+            rows, newest = self.server.agents.log_reports(log.agent_cursor)
+            for row in rows:
+                applied, errors = log.apply_agent_report(
+                    row["text"], "agent-" + (row["session_id"] or "")[:8], row["thread"], row["project"] or "", row["channel"])
+                lines = []
+                if applied:
+                    lines.append("Research log: " + ", ".join(applied) + ". Open the Log tab to review.")
+                if errors:
+                    lines.append("Research log entry rejected: " + " ".join(errors)[:1500]
+                                 + " Fix it and report the entry again.")
+                if lines:
+                    self.server.agents.note(row["thread"], " ".join(lines))
+            log.set_cursor(rows[-1]["id"] if len(rows) >= 50 else max(newest, log.agent_cursor))
+        finally:
+            self.server.log_sync_lock.release()
+
+    def _log_route(self, method):
+        parts = urlsplit(self.path).path.strip("/").split("/")
+        if parts[:2] != ["api", "log"]:
+            return False
+        log = self.server.log
+        try:
+            self._log_dispatch(log, parts[2:], method)
+        except LogConflict as error:
+            self._send(409, {"error": str(error), "current": error.current})
+        except ValueError as error:
+            self._send(400, {"error": str(error)})
+        except OSError:
+            self.log_error("Log write failed.")
+            self._send(503, {"error": "The server could not save this change. Retry."})
+        return True
+
+    def _log_dispatch(self, log, rest, method):
+        number = int(rest[0]) if rest and rest[0].isdigit() else None
+        if rest == ["protocol"]:
+            if method != "GET":
+                self._send(405, {"error": "Method not allowed."})
+            else:
+                self._send(200, {"path": str(PROTOCOL), "markdown": PROTOCOL.read_text()})
+            return
+        if not rest:
+            if method == "GET":
+                try:
+                    self._sync_log()
+                except (sqlite3.Error, OSError):
+                    pass
+                self._send(200, {"entries": log.list()})
+            elif method == "POST":
+                body = self._json_body()
+                if body is None:
+                    raise ValueError("Invalid JSON.")
+                self._send(201, log.create(body))
+            else:
+                self._send(405, {"error": "Method not allowed."})
+            return
+        if number is None or len(rest) > 3 or (len(rest) == 3 and not rest[2].isdigit()):
+            self._send(404, {"error": "Not found."})
+            return
+        if len(rest) == 1:
+            if method == "GET":
+                result = log.get(number)
+            elif method == "PATCH":
+                body = self._json_body()
+                if body is None:
+                    raise ValueError("Invalid JSON.")
+                result = log.update(number, body)
+            elif method == "DELETE":
+                result = {"deleted": number} if log.delete(number) else None
+            else:
+                self._send(405, {"error": "Method not allowed."})
+                return
+            self._send(200 if result else 404, result or {"error": "Log entry not found."})
+            return
+        if rest[1] != "comments":
+            self._send(404, {"error": "Not found."})
+        elif len(rest) == 2 and method == "POST":
+            body = self._json_body()
+            if body is None:
+                raise ValueError("Invalid JSON.")
+            result = log.add_comment(number, body)
+            self._send(201 if result else 404, result or {"error": "Log entry not found."})
+        elif len(rest) == 3 and method == "DELETE":
+            done = log.delete_comment(number, int(rest[2]))
+            self._send(200 if done else 404, {"deleted": int(rest[2])} if done else {"error": "Comment not found."})
+        else:
+            self._send(405, {"error": "Method not allowed."})
+
     def _workspace_route(self, method):
         parts = urlsplit(self.path).path.strip("/").split("/")
         if len(parts) < 3 or parts[:2] != ["api", "workspace"]:
@@ -1462,6 +1726,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self._issues_route("PATCH"):
                 return
+            if self._log_route("PATCH"):
+                return
             if not self._workspace_route("PATCH"):
                 self._send(404, {"error": "Not found."})
 
@@ -1470,6 +1736,8 @@ class Handler(BaseHTTPRequestHandler):
             if self._agent_route("DELETE"):
                 return
             if self._issues_route("DELETE"):
+                return
+            if self._log_route("DELETE"):
                 return
             if not self._workspace_route("DELETE"):
                 self._send(404, {"error": "Not found."})
@@ -1481,13 +1749,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self._issues_route("POST"):
             return
+        if self._log_route("POST"):
+            return
         if self._workspace_route("POST"):
             return
         path = urlsplit(self.path).path
         routes = {
             f"/api/projects/{key}/launch": key
-            for key in ("prior-art", *self.server.launcher.apps)
+            for key in ("prior-art", "color-pursuit", *self.server.launcher.apps)
         }
+        if "aerial" in self.server.launcher.apps:
+            routes["/api/projects/localization/launch"] = "localization"
         if path not in routes:
             self._send(404, {"error": "Unknown project."})
             return

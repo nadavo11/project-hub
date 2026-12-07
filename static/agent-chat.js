@@ -1,3 +1,6 @@
+const BACKEND_TITLES = { copilot: 'GitHub Copilot', agy: 'Antigravity (agy)', claude: 'Claude Code', codex: 'OpenAI Codex' };
+const BACKEND_LABELS = { copilot: 'Copilot', agy: 'Antigravity', claude: 'Claude Code', codex: 'Codex' };
+const RESUME_COMMANDS = { copilot: 'copilot --resume=', agy: 'agy --conversation=', claude: 'claude --resume ', codex: 'codex resume ' };
 const hubAgentIdentity = (() => {
     const EMOJI = ['🦊','🐙','🦉','🐳','🦄','🐲','🦖','🐼','🦩','🐸','🦔','🐝','🦋','🐧','🦝','🐯','🦜','🐢','🦦','🐨','👾','🛸','🧙','🧚'];
     const ACTOR = /^agent-([0-9a-f]{8})$/;
@@ -46,6 +49,8 @@ const hubAgents = (() => {
         element.maxLength = limit;
         return element;
     }
+    const INLINE_LIMIT = 16000;
+    const PASTE_FILE_LIMIT = 2000;
     function saveDrafts() {
         try { sessionStorage.setItem('hub:agent-drafts', JSON.stringify(drafts)); return true; }
         catch { return false; }
@@ -158,19 +163,31 @@ const hubAgents = (() => {
         title.required = true;
         const create = node('button', 'btn btn-primary', 'Create thread');
         create.type = 'submit';
+        const backendSelect = node('select', 'agent-model agent-backend');
+        backendSelect.setAttribute('aria-label', 'Agent backend');
+        backendSelect.append(
+            new Option('Default backend', ''),
+            ...Object.entries(BACKEND_TITLES).map(([id, name]) => new Option(name, id)),
+        );
         const modelSelect = node('select', 'agent-model');
         modelSelect.setAttribute('aria-label', 'Model');
         modelSelect.append(new Option('Default model', ''));
-        let modelNames = new Map(), defaultModel = '', modelsFailedAt = 0;
+        let modelNames = new Map(), defaultModel = '', defaultBackend = 'copilot', modelsFailedAt = 0;
         modelSelect.disabled = true;
-        let modelsLoaded = false;
-        async function loadModels() {
-            if (modelsLoaded || Date.now() - modelsFailedAt < 30000) return;
+        let modelsLoaded = false, loadedBackend = null;
+        async function loadModels(requestedBackend) {
+            const target = requestedBackend !== undefined ? requestedBackend : (backendSelect.value || threadState?.thread.backend || '');
+            if (modelsLoaded && loadedBackend === target) return;
+            if (loadedBackend === target && Date.now() - modelsFailedAt < 30000) return;
             modelSelect.options[0].textContent = 'Loading models…';
             try {
-                const { models } = await api('models');
+                const { models, backend } = await api(target ? `models?backend=${encodeURIComponent(target)}` : 'models');
+                if (backend) {
+                    defaultBackend = backend;
+                    backendSelect.options[0].textContent = `Default (${BACKEND_LABELS[backend] || backend})`;
+                }
                 const current = modelSelect.value;
-                modelNames = new Map(models.map(model => [model.id, model.name]));
+                for (const model of models) modelNames.set(model.id, model.name);
                 defaultModel = models.find(model => model.default)?.name || '';
                 modelSelect.replaceChildren(new Option(defaultModel ? `Default (${defaultModel})` : 'Default model', ''));
                 for (const model of models) {
@@ -179,27 +196,42 @@ const hubAgents = (() => {
                 updateModelChip();
                 modelSelect.value = current;
                 modelsLoaded = true;
+                loadedBackend = target;
             } catch (e) {
                 modelsFailedAt = Date.now();
+                loadedBackend = target;
                 modelSelect.options[0].textContent = 'Default model';
                 if (e.name !== 'AbortError' && creating) fail('Model list unavailable: ' + e.message);
             }
             modelSelect.disabled = false;
         }
-        newForm.append(title, modelSelect, create);
+        backendSelect.addEventListener('change', () => {
+            modelSelect.value = '';
+            modelsLoaded = false;
+            modelsFailedAt = 0;
+            fail('');
+            loadModels(backendSelect.value);
+        });
+        newForm.append(title, backendSelect, modelSelect, create);
         const modelChip = node('div', 'agent-model-chip');
         modelChip.hidden = true;
+        const backendOf = thread => thread?.backend || defaultBackend;
         function agentLabel(thread) {
+            const prefix = backendOf(thread) === 'copilot' ? '' : `${BACKEND_LABELS[backendOf(thread)] || backendOf(thread)} · `;
             const model = thread.model ? (modelNames.get(thread.model) || thread.model) : defaultModel || 'default model';
-            return `Agent #${thread.id} · ${model} · ${thread.session_id.slice(0, 8)}`;
+            return `Agent #${thread.id} · ${prefix}${model} · ${thread.session_id.slice(0, 8)}`;
         }
         function updateModelChip() {
+            const backend = backendOf(threadState?.thread);
             const id = threadState?.thread.model;
             const name = id ? (modelNames.get(id) || id) : defaultModel ? `${defaultModel} (default)` : 'Default model';
             const project = threadState?.thread.project;
-            modelChip.textContent = `Model: ${name}`;
+            modelChip.textContent = `${backend === 'copilot' ? '' : `Backend: ${BACKEND_LABELS[backend] || backend} · `}Model: ${name}`;
             if (project && window.HubProjects) modelChip.append(' · ', window.HubProjects.badge(project));
-            if (threadState) modelChip.title = `Owned by ${agentLabel(threadState.thread)}. Resume in Copilot CLI: copilot --resume=${threadState.thread.session_id}`;
+            if (threadState) {
+                const resume = `Resume in ${BACKEND_LABELS[backend] || backend} CLI: ${RESUME_COMMANDS[backend] || RESUME_COMMANDS.copilot}${threadState.thread.session_id}`;
+                modelChip.title = `Owned by ${agentLabel(threadState.thread)}. ${resume}`;
+            }
             modelChip.hidden = !threadState;
             message.placeholder = `Message the agent (${id ? (modelNames.get(id) || id) : defaultModel || 'default model'})…`;
         }
@@ -226,6 +258,26 @@ const hubAgents = (() => {
         more.addEventListener('click', event => { if (event.target.closest('.agent-more-menu')) more.open = false; });
         toolbar.append(toggle, more);
         main.querySelector('.pane-head').append(toolbar);
+        const watchPanel = node('div', 'agent-watches');
+        watchPanel.hidden = true;
+        function renderWatches(data) {
+            const armed = (data.watches || []).filter(watch => watch.state === 'armed');
+            const runs = (data.runs || []).filter(run => run.state === 'running');
+            watchPanel.hidden = !armed.length && !runs.length;
+            watchPanel.replaceChildren();
+            for (const run of runs) {
+                watchPanel.append(node('div', 'agent-watch', `Run #${run.id} running (PID ${run.pid}) · ${run.command} · log: ${run.log}`));
+            }
+            for (const watch of armed) {
+                const row = node('div', 'agent-watch');
+                const label = node('span', '', `Watch #${watch.id} · ${watch.kind}${watch.note ? ` · ${watch.note}` : ''} · gives up ${new Date(watch.expires * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
+                row.append(label, button('Cancel', async () => {
+                    try { await api(`threads/${selected}/watches/${watch.id}/cancel`, 'POST', {}); fail(''); await refresh(); }
+                    catch (e) { fail(e.message); }
+                }, 'link-btn'));
+                watchPanel.append(row);
+            }
+        }
         threadControls.append(state, stop);
         threadControls.hidden = true;
         const log = node('div', 'agent-log');
@@ -270,11 +322,38 @@ const hubAgents = (() => {
         message.setAttribute('aria-label', 'Message agent');
         message.placeholder = 'Message the agent…';
         message.rows = 2;
-        message.maxLength = 16000;
         const send = node('button', 'btn btn-primary', 'Send');
         send.type = 'submit';
-        form.append(window.hubWithEmoji ? window.hubWithEmoji(message) : message, send);
-        content.append(newForm, threadControls, modelChip, log, form);
+        const discard = node('button', 'btn', 'Discard');
+        discard.type = 'button';
+        discard.hidden = true;
+        discard.addEventListener('click', () => {
+            delete drafts[selected]; saveDrafts(); message.value = ''; fail(''); updateSend(); message.focus();
+        });
+        const chip = node('div', 'msg-file composer-file');
+        chip.hidden = true;
+        const chipName = node('span', 'msg-file-name', 'pasted-text.md');
+        const chipSize = node('span', 'msg-file-size');
+        const chipRemove = node('button', 'link-btn', '✕');
+        chipRemove.type = 'button';
+        chipRemove.setAttribute('aria-label', 'Remove attached file');
+        chipRemove.addEventListener('click', () => {
+            if (!drafts[selected] || drafts[selected].nonce) return;
+            drafts[selected] = { text: message.value };
+            saveDrafts(); updateSend(); message.focus();
+        });
+        chip.append(node('span', 'msg-file-icon', '📎'), chipName, chipSize, chipRemove);
+        message.addEventListener('paste', event => {
+            const pasted = event.clipboardData?.getData('text') || '';
+            if (!selected || message.readOnly || pasted.length <= PASTE_FILE_LIMIT) return;
+            event.preventDefault();
+            const current = drafts[selected]?.attachment || '';
+            drafts[selected] = { text: message.value, attachment: current ? `${current}\n\n${pasted}` : pasted };
+            if (!saveDrafts()) fail('Draft storage is unavailable. Keep this page open until your message is confirmed.');
+            updateSend();
+        });
+        form.append(chip, window.hubWithEmoji ? window.hubWithEmoji(message) : message, discard, send);
+        content.append(newForm, threadControls, watchPanel, modelChip, log, form);
         panel.append(error, locked, content);
         main.append(panel);
 
@@ -342,6 +421,7 @@ const hubAgents = (() => {
             clearTimeline();
             threadControls.hidden = true; modelChip.hidden = true; empty.hidden = false;
             message.readOnly = !!drafts[selected]?.nonce;
+            updateSend();
             show(true);
             revealActiveTab();
         }
@@ -380,7 +460,9 @@ const hubAgents = (() => {
             event.preventDefault();
             create.disabled = true;
             try {
-                const thread = await api(`channels/${channel.id}/threads`, 'POST', { title: title.value, model: modelSelect.value });
+                const payload = { title: title.value, model: modelSelect.value };
+                if (backendSelect.value) payload.backend = backendSelect.value;
+                const thread = await api(`channels/${channel.id}/threads`, 'POST', payload);
                 fail(''); title.value = ''; newForm.hidden = true;
                 choose(thread.id);
             } catch (e) { fail(e.message); }
@@ -388,7 +470,7 @@ const hubAgents = (() => {
         });
         message.addEventListener('input', () => {
             if (!selected) return;
-            drafts[selected] = { text: message.value };
+            drafts[selected] = { text: message.value, attachment: drafts[selected]?.attachment };
             if (!saveDrafts()) fail('Draft storage is unavailable. Keep this page open until your message is confirmed.');
             updateSend();
         });
@@ -400,7 +482,12 @@ const hubAgents = (() => {
         function updateSend() {
             const canSend = authenticated && channelState?.enabled && threadState && !threadState.thread.closed;
             message.disabled = !canSend || sending;
-            send.disabled = !canSend || sending || !message.value.trim();
+            const file = drafts[selected]?.attachment;
+            send.disabled = !canSend || sending || !(message.value.trim() || file);
+            chip.hidden = !file;
+            chipSize.textContent = file ? `${file.length.toLocaleString()} chars` : '';
+            chipRemove.hidden = !!drafts[selected]?.nonce;
+            discard.hidden = !(drafts[selected]?.nonce || file) || sending;
             message.readOnly = !!drafts[selected]?.nonce;
             send.textContent = sending ? 'Sending…' : drafts[selected]?.nonce ? 'Retry' : 'Send';
         }
@@ -408,9 +495,12 @@ const hubAgents = (() => {
             event.preventDefault();
             if (send.disabled) return;
             const id = selected;
-            const entry = drafts[id]?.nonce ? drafts[id] : {
-                text: message.value, nonce: crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-            };
+            const nonce = crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+            const attached = drafts[id]?.attachment;
+            const entry = drafts[id]?.nonce ? drafts[id] : attached
+                ? { text: message.value, attachment: attached, nonce }
+                : message.value.length > INLINE_LIMIT
+                    ? { text: '', attachment: message.value, nonce } : { text: message.value, nonce };
             drafts[id] = entry; saveDrafts(); sending = true; updateSend();
             try {
                 await api(`threads/${id}/messages`, 'POST', entry);
@@ -493,8 +583,15 @@ const hubAgents = (() => {
                     const isUser = item.role === 'user';
                     const body = node('div', 'msg-body');
                     const text = node('div', 'msg-text');
-                    if (typeof hubMarkdown === 'undefined') text.textContent = item.text;
-                    else { try { text.append(hubMarkdown.render(item.text)); } catch { text.textContent = item.text; } }
+                    const file = /^\[\[attachment:([^|\]]+)\|(\d+)\|[^\]]*\]\]\n[^\n]*(?:\n\n([\s\S]*))?$/.exec(item.text);
+                    const shown = file ? file[3] || '' : item.text;
+                    if (file) {
+                        const chip = node('div', 'msg-file');
+                        chip.append(node('span', 'msg-file-icon', '📎'), node('span', 'msg-file-name', file[1]), node('span', 'msg-file-size', `${Number(file[2]).toLocaleString()} chars`));
+                        text.append(chip);
+                    }
+                    if (typeof hubMarkdown === 'undefined') text.append(shown);
+                    else { try { text.append(hubMarkdown.render(shown)); } catch { text.append(shown); } }
                     body.append(node('div', 'msg-author', isUser ? 'You' : agentLabel(data.thread)), text);
                     const avatar = isUser ? node('span', 'msg-avatar', '🧑‍🚀') : hubAgentIdentity.avatar(data.thread.session_id.slice(0, 8));
                     row.append(avatar, body);
@@ -516,13 +613,20 @@ const hubAgents = (() => {
             state.textContent = data.thread.closed ? 'Thread closed' : running
                 ? (running.status === 'cancelling' ? 'Stopping…' : 'Working…') + (queued ? ` · ${queued} queued` : '')
                 : last && last.status !== 'done' ? (last.error || last.status) : '';
+            renderWatches(data);
+            const armed = (data.watches || []).filter(watch => watch.state === 'armed');
+            if (!state.textContent && armed.length) {
+                const next = Math.min(...armed.map(watch => watch.expires));
+                state.textContent = `Waiting on ${armed.length} watch${armed.length > 1 ? 'es' : ''} · gives up ${new Date(next * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+            }
             if (!state.textContent && service) state.textContent = service;
             threadControls.hidden = !state.textContent && !running && !queued;
             stop.hidden = !running && !queued;
             close.textContent = data.thread.closed ? 'Reopen thread' : 'Close thread';
             close.hidden = false;
             const tab = threadTabs.get(selected);
-            if (tab) tab.title = `${data.thread.title} · Private agent chat · Copilot session: ${data.thread.session_id}`;
+            const sessionLabel = BACKEND_LABELS[backendOf(data.thread)] || 'Copilot';
+            if (tab) tab.title = `${data.thread.title} · Private agent chat · ${sessionLabel} session: ${data.thread.session_id}`;
             if (stick) log.scrollTop = log.scrollHeight;
             updateSend();
         }

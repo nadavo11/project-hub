@@ -1,0 +1,186 @@
+3DAeroRelief | What is actually held out?
+
+PUBLISHED — There is a fixed train/test benchmark. There is no published third
+partition. Le, Karimi & Rahnemoonfar, Scientific Data 13, 1305 (2026),
+“Dataset Splits” [1], explicitly train all baselines from scratch on Areas
+1, 3, 4, 5, 6, 7, 8 (56 patches) and evaluate on Area 2 (8 patches).
+The paper reports one cross-area holdout, not eight rotating folds. Its
+“Technical Validation” section reports baseline results, not a validation set.
+The Area IDs in the paper, rather than filenames containing “test,” define
+membership. This tests transfer to a different designated Area within
+Hurricane Ian; it does not test transfer to another disaster.
+
+AUDITED — What ships
+The authors' v9 deposit (7 April 2026) [2] lists 133 files: 128 PLYs,
+three COLMAP settings files (extractor.ini, matcher.ini, mapper.ini), one
+Python label-merging utility and labels.txt. No train/val/test directories,
+fold manifests, camera frames, solved poses, footprints or flight mappings.
+All 128 Kaggle member names and byte sizes in the retained listing agree
+with the local v9 HTTP range/header inventory [4]. The listing was retrieved
+on 23 November 2026 at 10:37 UTC; a later live retry returned 404. This is a
+retained-release audit, not a claim that the download is currently available.
+
+On main at commit 39c6709daa2e72a03b0a2221bc169131bc5213c7 [3], the author
+repository contains the COLMAP settings, label key, documentation, figure and
+code/add_labels_and_viz.py; the README also links external data on Dropbox.
+The utility pairs each ppN with its sibling segmentppN, transfers class IDs
+by nearest XYZ, and writes a labeled cloud. Its --areas option filters which
+files to convert. It neither assigns folds nor implements model training.
+No alternative held-out IDs or validation assignment found in these sources.
+
+All 64 patch IDs (inclusive ranges; the number restarts in each Area).
+Each entry N denotes BOTH Area_A/ppN.ply and Area_A/segmentppN.ply
+under 3DAeroRelief/. Vertices below count the RGB cloud once, not its label twin.
+
+  Area    N       patches     RGB vertices    published       proposed
+    1     1–7          7        5,662,040     train           validation
+    2     1–8          8       30,931,833     test            test
+    3     1–13        13       90,389,342     train           train
+    4     1–4          4        7,816,023     train           train
+    5     1–4          4       28,354,840     train           train
+    6     1–12        12       15,296,248     train           train
+    7     1–10        10        5,197,798     train           train
+    8     1–6          6        4,820,816     train           train
+  Total               64      188,468,940
+
+Every patch has exactly one geometry file and one semantic file, with equal
+vertex counts within every pair. This is a header and membership audit: it
+does not prove matching row order, hash all payloads, identify repeated
+buildings, or measure region intersections. The installed eight browser
+examples (one per Area) are neither the full release nor an evaluation set.
+
+RECOMMENDED — A reproducible development protocol, not an author split
+Keep the paper's test Area fixed. From the remaining Areas take the one
+whose patch count is closest to the test set's eight (ties: smallest numeric
+Area ID); this selects Area 1 without looking at labels or model performance.
+No seed or shuffling. Proposed train = Areas 3–8 (49 patches, 151,875,067
+RGB vertices); val = Area 1 (7; 5,662,040); test = Area 2 (8; 30,931,833).
+Frozen membership: /splits/aero-area-v1.json (64 metadata rows). native_split
+means the paper role inferred from Area; split means the recommended role.
+No raw files were moved, dataset manifests altered, or models trained.
+
+Fit normalizers, feature extractors, learned descriptors and mining indices
+with training data only. Use validation for stopping and model/threshold
+selection. Freeze choices before scoring Area 2 once. For comparison with
+the paper's training budget, optionally refit the frozen recipe from scratch
+on the seven published training Areas (56 patches; 157,537,107 RGB vertices)
+before that one final evaluation; disclose whether the final fit used 49 or
+56. Never choose between recipes by their Area 2 scores. One validation Area
+and one test Area mean high site dependence; millions of correlated vertices
+are not millions of independent scenes. Report patch/Area-level results
+alongside point-weighted metrics. An optional robustness check is leave-one-
+Area-out validation within the seven published training Areas (seven internal
+folds); that is a new sensitivity analysis, not the paper's benchmark.
+
+PAIR STATUS — counts refer to intersections of composite patch IDs / Area IDs
+                         published                         proposed
+  train–validation       N/A (no validation)               0 / 0
+  train–test             0 / 0                             0 / 0
+  validation–test        N/A (no validation)               0 / 0
+For each applicable pair, full relative file paths also have zero overlap.
+Event, hazard, broad region, platform family and modality ARE shared on each
+pair: Hurricane Ian (2022), hurricane, Florida, small UAV, post-event RGB
+photogrammetry with 3D semantic labels. Camera serial/model, flight/date,
+exact physical footprint, individual structure, source frame, original
+reconstruction identity and full-file digest overlap are UNKNOWN. Distinct
+directories are not surveyed proof of nonoverlap; local XYZ bounding boxes
+must not be intersected as if they were longitude/latitude.
+
+Why spatial grouping matters
+CRASAR collected small-UAV footage for the Florida State Emergency Response
+Team during the Hurricane Ian response. The authors extracted 1920×1080
+frames, matched overlapping views with SfM, densified with MVS, rescaled
+using an assumed ≈3 m single-storey house, and isolated building-containing
+patches from larger reconstructions (Fig. 5). Selection emphasized damage;
+the patches are not a random sample of disaster prevalence. 2D annotations
+were projected and voted across views, then refined in 3D [1, Methods].
+Points, neighboring crops, original RGB/semantic PLYs, resamples, rendered
+views and levels of detail can all describe the very same roof. A random
+point, view or patch split can expose its shape, texture, multi-view tracks
+or labels on both sides without sharing a filename. Group all derivatives
+by Area before sampling; never use semantic colors as input RGB. If later
+flight IDs, source frames or surveyed footprints join two Areas, group the
+whole connected site for a separate spatial benchmark and disclose the
+conflict for the published one. No particular cross-Area collision is proven.
+
+Pooling with other datasets
+* CRASAR-U-DROIDs [5]: confirmed SAME event, state, response organization
+  and small-UAV image modality upstream, but different distributed products
+  (georeferenced orthomosaics vs local reconstructed point clouds). The
+  pinned statistics.csv lists 23 Ian sUAS mosaics in train and 2 in validation,
+  none in test; examples are Sanibel Causeway North (train, Parrot Anafi)
+  and Harlem Heights (validation, DJI Mavic 2). Neither name nor camera model
+  can be assigned to an Aero Area. Source-frame reuse, identical flights,
+  exact footprints or buildings across datasets: UNKNOWN, not ruled out.
+  For an unseen-Ian study exclude ALL Ian products and derivatives, across
+  datasets and sensors, from fitting and selection. That leaves no Aero data
+  for training or validation. For a same-event/new-site claim, obtain
+  authoritative Area-to-flight/footprint mappings before pooling Ian imagery.
+* Original xBD [6] uses pre/post satellite imagery and predates Ian 2022:
+  not the same event or UAV frames. Hurricane hazard and visible building
+  damage are shared; site/building or historical map overlap is unverified.
+  A different platform alone never establishes place independence.
+* The Aero paper cites FloodNet and RescueNet as precedents and uses a label
+  scheme inspired by RescueNet [1]. This is not evidence of identical frames.
+No single-event partition of Aero can certify unseen-event generalization,
+and none supplies independent, surveyed 6-DoF camera ground truth.
+
+Reproduce without downloads, training or reassignment
+Run from disaster_explorer/. This reads the full header inventory, verifies
+both filenames of every patch, then prints area / patch count / RGB vertices
+and regenerates only static/splits/aero-area-v1.json.
+  sha256sum data/aero/aero-release-v9.json
+  # 81586fe0ac4e4787a608ca7cb2a08a4d6f81fffe8996d1bcf13e0b47b5030a6b
+  python3 - <<'PY'
+import json
+from pathlib import Path
+j = json.load(open("data/aero/aero-release-v9.json"))
+f = {r["name"]: r["vertices"] for r in j["files"]}
+assert j["version"] == 9 and len(f) == len(j["files"]) == 128
+rows = []
+for a, n in enumerate([7, 8, 13, 4, 4, 12, 10, 6], 1):
+    total = 0
+    for p in range(1, n + 1):
+        base = f"3DAeroRelief/Area_{a}/"
+        v = f.pop(base + f"pp{p}.ply")
+        assert v == f.pop(base + f"segmentpp{p}.ply")
+        total += v
+        rows.append(dict(unit=f"{base}pp{p}", parent=base.rstrip("/"),
+                         native_split="test" if a == 2 else "train",
+                         split={1: "val", 2: "test"}.get(a, "train"),
+                         event="Hurricane Ian (2022)", hazard="hurricane",
+                         region="Florida, USA", platform="small UAV",
+                         modality="RGB photogrammetric point cloud",
+                         release_revision="kaggle:nhuttranthaile/3daerorelief:v9"))
+    print(a, n, total)
+assert not f
+Path("static/splits/aero-area-v1.json").write_text(json.dumps(rows, indent=2) + "\n")
+PY
+  python3 split_audit.py static/splits/aero-area-v1.json --require unit parent
+Expected: train=49, val=7, test=8; identity_gate="passed on listed identities".
+Frozen membership SHA-256:
+d407b9b360b1f4a0dc81d436a7649ebfc27c162a83c26160aefedee5ee9c1081
+Area and composite patch IDs are disjoint, not necessarily physical sites.
+
+For a release refresh, check the version before using the public file list
+[2]; compare the complete filename/size set, not just the first page. With
+network availability, the existing adapters/aero.py --audit-release can
+refresh the 128 PLY headers. Neither step requires joining or allocating
+the point clouds. Recheck the scheme before using a different version.
+
+Primary sources and audit trail
+[1] Le, Karimi & Rahnemoonfar (final paper), Dataset Splits, Data Records,
+    Methods and Technical Validation: https://doi.org/10.1038/s41597-026-07341-w
+    https://pmc.ncbi.nlm.nih.gov/articles/PMC13572395/#Sec15
+[2] Author deposit: https://www.kaggle.com/datasets/nhuttranthaile/3daerorelief/versions/9
+    https://doi.org/10.34740/kaggle/ds/7930989
+    https://api.kaggle.com/v1/datasets/list/nhuttranthaile/3daerorelief?pageSize=200
+[3] Author code and repository tree:
+    https://github.com/BinaLab/3DAeroRelief/tree/39c6709daa2e72a03b0a2221bc169131bc5213c7
+    https://github.com/BinaLab/3DAeroRelief/blob/39c6709daa2e72a03b0a2221bc169131bc5213c7/code/add_labels_and_viz.py#L234-L322
+[4] Header audit: /data/aero/aero-release-v9.json (local explorer; SHA above).
+[5] CRASAR-U-DROIDs paper and pinned author inventory/statistics:
+    https://arxiv.org/abs/2407.17673
+    https://huggingface.co/datasets/CRASAR/CRASAR-U-DROIDs/blob/5b7d32ca39ec441edcf79390c04ff61a34763417/statistics.csv
+[6] Gupta et al., xBD (2019), dataset collection and event inventory:
+    https://arxiv.org/abs/1911.09296

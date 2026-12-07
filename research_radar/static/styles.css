@@ -112,7 +112,7 @@ main:focus { outline: none; }
 .badge { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 4px; color: #c3cbe0; background: #8d9bc00c; border: 1px solid #8d9bc02b; font-size: 10px; max-width: 100%; overflow-wrap: anywhere; }
 .badge.running,.badge.completed,.badge.promising,.badge.pass,.badge.passed,.badge.approved { color: var(--success); background: #9bd5bb0a; border-color: #9bd5bb30; }
 .badge.failed,.badge.rejected,.badge.fail,.badge.error { color: var(--danger); background: #f3a5af0a; border-color: #f3a5af30; }
-.badge.paused,.badge.deferred,.badge.queued,.badge.partial,.badge.inconclusive { color: var(--warning); background: #e8c38b0a; border-color: #e8c38b30; }
+.badge.paused,.badge.deferred,.badge.queued,.badge.partial,.badge.inconclusive,.badge.iterate { color: var(--warning); background: #e8c38b0a; border-color: #e8c38b30; }
 .badge.lavender { color: var(--lavender); border-color: #c3adf735; }
 .badge.cyan { color: var(--cyan); border-color: #83d9e035; }
 .muted { color: var(--muted); }
@@ -278,6 +278,73 @@ dialog::backdrop { background: #080d18bb; }
 .skip-link { position: fixed; top: -60px; left: 15px; z-index: 200; padding: 10px 16px; background: var(--raised); border: 1px solid var(--cyan); }
 .skip-link:focus { top: 10px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.research-brief { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(270px, 1fr); gap: 20px; margin-bottom: 20px; }
+.research-brief > .panel { margin: 0; }
+.research-brief .panel-body,.study-summary .panel-body { padding: 24px; }
+.research-brief .panel-head h2,.study-summary .panel-head h2,.study-limits .panel-head h2 { font-size: 15px; }
+.research-brief p,.study-disclosure p,.study-limits p,.study-limits li { font-size: 14px; color: var(--muted); line-height: 1.65; }
+.research-brief .button,.study-picker select,[data-action="open-validation"],[data-action="review-validation-cases"] { min-height: 44px; font-size: 13px; }
+.research-brief .panel-head > .badge,.study-summary .panel-head > .badge { flex-shrink: 0; }
+.finding-title { font-size: 24px; line-height: 1.3; letter-spacing: -.5px; max-width: 700px; }
+.study-scope { margin-top: 10px; color: var(--muted); font-size: 13px; }
+.evidence-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin: 26px 0 20px; }
+.evidence-metrics > div { min-width: 0; }
+.evidence-metrics dt { color: var(--muted); font-size: 13px; }
+.evidence-metrics dd { margin: 7px 0; font-size: 34px; font-weight: 600; line-height: 1.2; letter-spacing: -1px; font-variant-numeric: tabular-nums; }
+.evidence-metrics dd.metric-text { font-size: 20px; letter-spacing: -.3px; margin-top: 14px; }
+.evidence-metrics .error-value { color: var(--danger); }
+.evidence-metrics p,.research-brief .accuracy-contract,.accuracy-contract { font-size: 12px; color: var(--muted); }
+.accuracy-contract { margin-top: 12px; }
+.next-step h3 { font-size: 17px; margin-bottom: 14px; }
+.next-step .button { margin: 18px 0 10px; }
+.scope-note { font-size: 13px; }
+.operations-disclosure > summary,.study-disclosure > summary { padding: 16px 20px; font-size: 14px; color: var(--text); min-height: 48px; }
+.operations-disclosure > summary span { color: var(--muted); font-size: 12px; margin-left: 12px; }
+.operations-disclosure[open] > summary,.study-disclosure[open] > summary { border-bottom: 1px solid var(--border); }
+.study-picker { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 7px 16px; margin-bottom: 20px; }
+.study-picker label { font-size: 13px; font-weight: 600; }
+.study-picker .hint { grid-column: 2; font-size: 12px; }
+.study-summary .table-wrap { margin-top: 24px; }
+.evidence-table { font-size: 14px; font-variant-numeric: tabular-nums; min-width: 620px; }
+.evidence-table caption { caption-side: bottom; text-align: left; font-size: 12px; color: var(--muted); padding-top: 14px; }
+.evidence-table th { font-size: 12px; text-transform: none; letter-spacing: 0; white-space: normal; color: var(--muted); }
+.evidence-table th[scope=row] { font-size: 14px; font-weight: 500; color: var(--text); background: none; border-top: 1px solid var(--subtle-border); }
+.evidence-table th,.evidence-table td { padding: 12px; vertical-align: middle; }
+.evidence-table small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); margin-top: 4px; }
+.evidence-table td:not(:last-child) { white-space: nowrap; }
+.evidence-table .outcome-text-0 { color: var(--success); }
+.evidence-table .outcome-text-1 { color: var(--danger); }
+.evidence-table .outcome-text-2 { color: var(--muted); }
+.outcome-bar { display: block; width: 140px; height: 12px; }
+.outcome-0 { fill: var(--success); }.outcome-1 { fill: var(--danger); }.outcome-2 { fill: var(--border); }
+.study-boundaries { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding: 20px 2px 6px; }
+.study-boundaries h3 { font-size: 13px; color: var(--warning); margin-bottom: 5px; }
+.study-boundaries p { font-size: 13px; color: var(--muted); }
+.study-disclosure .table-wrap { margin-top: 16px; }
+.study-disclosure .hint { font-size: 12px; margin-top: 12px; }
+.study-limits { margin-top: 16px; }
+.case-results { min-width: 640px; }
+.case-results th[scope=row] { min-width: 190px; overflow-wrap: anywhere; }
+.case-results .case-review p { font-size: 12px; font-weight: 400; }
+.case-review a { display: inline-block; padding: 6px 0; }
+@media (max-width: 1150px) {
+  .research-brief { grid-template-columns: 1fr; }
+  .next-step .panel-body { padding: 18px 24px; }
+}
+@media (max-width: 800px) {
+  .research-brief .panel-body,.study-summary .panel-body { padding: 18px; }
+  .finding-panel .panel-head .eyebrow { display: none; }
+  .finding-title { font-size: 22px; }
+  .evidence-metrics { gap: 16px; grid-template-columns: 1fr 1fr; margin-top: 20px; }
+  .evidence-metrics > div:last-child { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
+  .evidence-metrics > div:last-child dd { margin: 0; font-size: 16px; }
+  .evidence-metrics > div:last-child p { flex-basis: 100%; }
+  .evidence-metrics dd { font-size: 30px; }
+  .study-picker .hint { display: none; }
+  .case-review a { min-height: 44px; }
+  .study-boundaries { grid-template-columns: 1fr; gap: 16px; }
+  .operations-disclosure > summary span { display: block; margin: 4px 0 0; }
+}
 @media (hover: hover) and (pointer: fine) {
   .button:hover:not(:disabled) { background: var(--hover); border-color: #66728c; }
   .button.primary:hover:not(:disabled) { background: #d5c2ff; border-color: #d5c2ff; }

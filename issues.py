@@ -71,7 +71,8 @@ HOW THIS WORKS (follow exactly)
    - Check recent git history for related changes.
 4. Do not invent facts. Mark anything you could not verify as "Unverified" and say what you checked. Separate observed facts from hypotheses.
 5. Only ask a question if the report is impossible to interpret, as ONE clear question ending with TASK_STATUS: NEEDS_INPUT. Otherwise make reasonable assumptions and list them.
-6. Do not edit the issue yourself. The hub applies your issue-json block to issue #{issue['number']} automatically when your final line is TASK_STATUS: DONE.
+6. Research log: if the investigation establishes scientific knowledge about a research method, experiment or result (not hub UI bugs), also file a log-json entry following the RESEARCH LOG protocol (docs/RESEARCH_LOG_PROTOCOL.md), with its parent log#N in "parents" and this issue in "issues"; otherwise end with LOG: none (reason).
+7. Do not edit the issue yourself. The hub applies your issue-json block to issue #{issue['number']} automatically when your final line is TASK_STATUS: DONE.
 
 ISSUE QUALITY BAR (the body must contain every applicable section, in markdown)
 ## Summary  - 1-3 sentences: what and why it matters (impact, who is affected, severity).

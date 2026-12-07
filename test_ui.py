@@ -41,8 +41,10 @@ class FixtureLauncher:
                 "url": "/prior-art/",
             }
             for key, name in (
-                ("prior-art", "Research library"), ("localization", "Localization"),
+                ("prior-art", "Research library"), ("aerial", "Drone & Aerial"),
+                ("orthotrack", "OrthoTrack / OrthoLoc"),
                 ("video-agents", "Video Agents"), ("sample4geo", "Sample4Geo Atlas"),
+                ("research-radar", "Research Radar"),
             )
         ]
 
@@ -119,6 +121,52 @@ class WorkspaceBrowserTests(unittest.TestCase):
         popup = popup_info.value
         popup.wait_for_url(self.url + "/prior-art/")
         self.assertEqual(popup.title(), "Research fixture")
+
+    def test_research_radar_card_opens_its_registered_address(self):
+        radar_url = "http://127.0.0.1:8776/"
+        self.context.route(radar_url, lambda route: route.fulfill(
+            content_type="text/html", body="<title>Radar fixture</title>"
+        ))
+        with patch.object(self.server.launcher, "apps", {"research-radar": None}), \
+                patch.object(self.server.launcher, "launch", return_value={
+                    "state": "ready", "url": radar_url, "message": "Ready to open.",
+                }) as launch:
+            self.page.goto(self.url + "/#projects")
+            card = self.page.locator("[data-project-id='research-radar']")
+            card.wait_for()
+            self.assertEqual(card.locator("h3").inner_text(), "Research Radar")
+            self.assertEqual(card.locator(".card-icon circle").count(), 2)
+            with self.page.expect_popup() as popup_info:
+                card.get_by_role("button", name="Open Research Radar in a new tab",
+                                 exact=True).click()
+            popup = popup_info.value
+            popup.wait_for_url(radar_url)
+            self.assertEqual(popup.title(), "Radar fixture")
+            launch.assert_called_once_with("research-radar")
+
+    def test_localization_shell_cards_open_distinct_entrypoints(self):
+        for project_id, name in (("orthotrack", "OrthoTrack / OrthoLoc"), ("aerial", "Drone & Aerial")):
+            with self.subTest(project_id=project_id):
+                url = f"http://127.0.0.1:8011/{project_id}"
+                self.context.route(url, lambda route: route.fulfill(
+                    content_type="text/html", body="<title>Isolated app fixture</title>"
+                ))
+                with patch.object(self.server.launcher, "apps", {project_id: None}), \
+                        patch.object(self.server.launcher, "launch", return_value={
+                            "state": "ready", "url": url, "message": "Ready to open.",
+                        }) as launch:
+                    self.page.goto(self.url + "/#projects")
+                    card = self.page.locator(f"[data-project-id='{project_id}']")
+                    card.wait_for()
+                    self.assertEqual(card.locator("h3").inner_text(), name)
+                    self.assertEqual(self.page.locator("[data-project-id='localization']").count(), 0)
+                    with self.page.expect_popup() as popup_info:
+                        card.get_by_role("button", name=f"Open {name} in a new tab", exact=True).click()
+                    popup = popup_info.value
+                    popup.wait_for_url(url)
+                    self.assertEqual(popup.title(), "Isolated app fixture")
+                    launch.assert_called_once_with(project_id)
+                    popup.close()
 
     def test_chat_drafts_survive_navigation_reload_and_keyboard_poll(self):
         self.page.goto(f"{self.url}/#chat/{self.general['id']}")
@@ -572,6 +620,115 @@ class WorkspaceBrowserTests(unittest.TestCase):
         earlier.click()
         self.wait_until(lambda: not earlier.is_visible())
         self.assertEqual(self.page.locator(".agent-event").count(), 412)
+
+    def test_log_graph_opens_report_and_survives_reload(self):
+        log = self.server.log
+        base = log.create({"title": "Baseline matcher", "kind": "result", "actor": "seed",
+                           "results": [{"title": "Scores", "columns": ["Model", "AUC"], "rows": [["RoMa", "0.770"]]}],
+                           "diagrams": [{"title": "Flow", "source": "flowchart LR\n a[Pair] --> b[Refine]:::intervene --> c[Score]"}],
+                           "prior_art": [{"title": "Paper", "url": "https://arxiv.org/abs/2511.15706"}],
+                           "body": "<img src=x onerror=alert(1)> **method**"})
+        child = log.create({"title": "Refinement tweak", "kind": "change", "actor": "seed",
+                            "parents": [{"number": base["number"], "relation": "modifies"}]})
+        self.page.goto(f"{self.url}/#log")
+        self.page.locator(".log-node").first.wait_for()
+        self.assertEqual(self.page.locator("#nav-log").get_attribute("aria-current"), "page")
+        self.assertFalse(self.page.locator("#tab-log").is_hidden())
+        self.assertTrue(self.page.locator("#tab-projects").is_hidden())
+        self.assertEqual(self.page.locator(".log-node").count(), 2)
+        self.assertEqual(self.page.locator(".log-graph .log-edge").count(), 1)
+        boxes = [self.page.locator(f'.log-node[data-number="{n["number"]}"] .log-node-box').bounding_box() for n in (base, child)]
+        self.assertGreater(boxes[1]["y"], boxes[0]["y"] + boxes[0]["height"])
+        self.assertEqual(self.page.locator(".log-card-block").count(), 3)
+        self.page.locator(f'.log-node[data-number="{base["number"]}"]').hover()
+        self.page.locator(".log-peek", has_text="Baseline matcher").wait_for()
+        self.page.mouse.move(2, 2)
+        self.page.locator(".log-peek").wait_for(state="hidden")
+        self.page.locator(f'.log-node[data-number="{child["number"]}"]').click()
+        self.page.wait_for_function(f"location.hash === '#log/{child['number']}'")
+        self.assertIn("ancestor", self.page.locator(f'.log-node[data-number="{base["number"]}"]').get_attribute("class"))
+        self.page.locator(".log-report a.log-ref", has_text=f"log#{base['number']}").first.click()
+        self.page.wait_for_function(f"location.hash === '#log/{base['number']}'")
+        report = self.page.locator(".log-report")
+        report.locator(".log-table td.num", has_text="0.770").wait_for()
+        self.assertEqual(report.locator(".log-flow-node.intervene").count(), 1)
+        self.assertEqual(report.locator("img").count(), 0)
+        self.assertIn("method", report.locator("strong").first.text_content())
+        self.page.reload()
+        self.page.locator(".log-doc h2", has_text="Baseline matcher").wait_for()
+        self.page.get_by_role("button", name="Timeline").click()
+        self.assertEqual(self.page.locator(".log-row").count(), 2)
+        self.page.locator(".log-bar input[type=search]").fill("tweak")
+        self.assertEqual(self.page.locator(".log-row").count(), 1)
+        self.page.reload()
+        self.page.locator(".log-row").first.wait_for()
+        self.assertEqual(self.page.locator(".log-row").count(), 1)
+        self.page.locator("#nav-issues").click()
+        self.page.wait_for_function("location.hash === '#issues'")
+        self.assertTrue(self.page.locator("#tab-log").is_hidden())
+        self.assertFalse(self.page.locator("#tab-issues").is_hidden())
+
+    def test_log_method_blocks_math_registry_catalog_and_protocol(self):
+        log = self.server.log
+        paper = log.create({"title": "Source paper", "kind": "prior-art", "actor": "seed",
+                            "prior_art": [{"title": "Paper", "url": "https://arxiv.org/abs/2511.15706"}]})
+        method = log.create({"title": "Matcher method", "kind": "method", "actor": "seed",
+                             "parents": [{"number": paper["number"], "relation": "implements"}],
+                             "contract": {"inputs": ["Image pair"], "outputs": ["Warp"], "success_criteria": ["AUC above baseline"]},
+                             "diagrams": [{"title": "Flow", "source": "flowchart LR\n enc[Encoder] --> refine[Refine]"}],
+                             "blocks": [{"id": "enc", "name": "Encoder", "summary": "Frozen features"},
+                                        {"id": "refine", "name": "Refine", "summary": "Warp update",
+                                         "details": "Loss $\\mathcal{L} = r^\\top P r$"}],
+                             "interventions": [{"id": "I1", "block": "refine", "title": "Skip stride", "change": "Freeze a stride"}]})
+        probe = log.create({"title": "Stride probe", "kind": "experiment", "actor": "seed",
+                    "parents": [{"number": method["number"], "relation": "evaluates", "block": "I1"}]})
+        self.page.goto(f"{self.url}/#log/{method['number']}")
+        report = self.page.locator(".log-report")
+        report.locator(".log-contract").wait_for()
+        self.assertIn("Source paper", report.locator(".log-source-nodes").text_content())
+        self.assertIn("kind-prior-art", self.page.locator(f'.log-node[data-number="{paper['number']}"]').get_attribute("class"))
+        self.assertFalse(report.locator('.log-block[data-block="refine"]').evaluate("node => node.open"))
+        report.locator('.log-flow-node[data-node="refine"]').click()
+        self.wait_until(lambda: report.locator('.log-block[data-block="refine"]').evaluate("node => node.open"))
+        self.assertGreater(report.locator('.log-block[data-block="refine"] .katex').count(), 0)
+        registry = report.locator('.log-iv[data-iv="I1"]')
+        self.assertIn(f"evaluated by log#{probe['number']}", registry.text_content())
+        self.page.get_by_role("button", name="Catalog").click()
+        self.assertEqual(self.page.locator(".log-cat-group").count(), 3)
+        self.page.get_by_role("link", name="Protocol").click()
+        self.page.wait_for_function("location.hash === '#log/protocol'")
+        self.page.locator(".log-protocol h1", has_text="Mandatory Documentation Protocol").wait_for()
+
+    def test_log_appendices_render_collapsed_after_the_report(self):
+        entry = self.server.log.create({"title": "Segment map", "kind": "method", "actor": "seed",
+                                        "artifacts": [{"label": "Map", "path": "/data/map.json"}],
+                                        "body": "## Motivation\nWhy.\n\n## Appendix A — Pilot (2026-12-03)\nPilot **hits** 6/12.\n\n"
+                                                "## Conclusion\nNO-GO.\n\n## Appendix B — Correction\nFixed drift."})
+        self.page.goto(f"{self.url}/#log/{entry['number']}")
+        report = self.page.locator(".log-report")
+        report.locator(".log-appendix").first.wait_for()
+        sections = report.locator(".log-doc > .log-section").evaluate_all("nodes => nodes.map(n => n.dataset.section)")
+        self.assertLess(sections.index("Conclusion"), sections.index("Artifacts"))
+        self.assertEqual(sections.index("Appendices"), sections.index("Artifacts") + 1)
+        self.assertNotIn("Appendix A — Pilot (2026-12-03)", sections)
+        appendices = report.locator(".log-appendix")
+        self.assertEqual(appendices.locator("summary").all_text_contents(), ["Appendix A — Pilot (2026-12-03)", "Appendix B — Correction"])
+        self.assertFalse(appendices.first.evaluate("node => node.open"))
+        appendices.first.locator("summary").click()
+        self.assertEqual(appendices.first.locator(".log-appendix-body strong").text_content(), "hits")
+
+    def test_log_mobile_report_fits_and_operator_can_edit(self):
+        entry = self.server.log.create({"title": "Mobile entry", "kind": "finding", "actor": "seed", "summary": "Short"})
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.page.goto(f"{self.url}/#log/{entry['number']}")
+        self.page.locator(".log-doc h2", has_text="Mobile entry").wait_for()
+        self.assertTrue(self.page.locator(".log-canvas").is_hidden())
+        self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 390)
+        self.page.get_by_role("button", name="Edit").click()
+        self.page.get_by_label("Summary").fill("Edited on a phone")
+        self.page.get_by_role("button", name="Save").click()
+        self.page.locator(".log-lead", has_text="Edited on a phone").wait_for()
+        self.assertEqual(self.server.log.get(entry["number"])["summary"], "Edited on a phone")
 
 
 if __name__ == "__main__":

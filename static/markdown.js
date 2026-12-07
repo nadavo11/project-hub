@@ -70,7 +70,19 @@ const hubMarkdown = (() => {
         return seq();
     }
 
-    const INLINE = /(`[^`\n]+`)|(\$\$[^$]+\$\$)|(\$[^$\n]+\$)|(\*\*[^*]+\*\*|__[^_]+__)|(\*[^*\s][^*]*\*|\b_[^_\s][^_]*_\b)|(~~[^~]+~~)|(\[[^\]]+\]\([^)\s]+\))|(https?:\/\/[^\s<]+)/;
+    // Real LaTeX via the vendored KaTeX; the subset parser above is the fallback.
+    function tex(src, display) {
+        if (typeof katex !== 'undefined') {
+            const s = el('span', 'md-katex');
+            try {
+                katex.render(src, s, { displayMode: !!display, throwOnError: false, trust: false, strict: 'ignore' });
+                return s;
+            } catch (e) { /* fall through */ }
+        }
+        return math(src);
+    }
+
+    const INLINE = /(`[^`\n]+`)|(\$\$[^$]+\$\$)|(\$[^$\n]+\$)|(\*\*[^*]+\*\*|__[^_]+__)|(\*[^*\s][^*]*\*|\b_[^_\s][^_]*_\b)|(~~[^~]+~~)|(\[[^\]]+\]\([^)\s]+\))|(https?:\/\/[^\s<]+)|(\blog#\d+\b)/i;
 
     function safeUrl(url) {
         try {
@@ -93,12 +105,13 @@ const hubMarkdown = (() => {
             if (m.index) parent.append(text.slice(0, m.index));
             const t = m[0];
             if (m[1]) parent.append(el('code', 'md-code', t.slice(1, -1)));
-            else if (m[2]) { const s = el('span', 'md-math md-math-block'); s.append(math(t.slice(2, -2))); parent.append(s); }
-            else if (m[3]) { const s = el('span', 'md-math'); s.append(math(t.slice(1, -1))); parent.append(s); }
+            else if (m[2]) { const s = el('span', 'md-math md-math-block'); s.append(tex(t.slice(2, -2), true)); parent.append(s); }
+            else if (m[3]) { const s = el('span', 'md-math'); s.append(tex(t.slice(1, -1), false)); parent.append(s); }
             else if (m[4]) { const s = el('strong'); inline(t.slice(2, -2), s); parent.append(s); }
             else if (m[5]) { const s = el('em'); inline(t.slice(1, -1), s); parent.append(s); }
             else if (m[6]) { const s = el('del'); inline(t.slice(2, -2), s); parent.append(s); }
             else if (m[7]) { const k = t.indexOf(']('); link(t.slice(1, k), t.slice(k + 2, -1), parent); }
+            else if (m[9]) { const a = el('a', 'md-logref', t); a.href = '#log/' + t.slice(4); parent.append(a); }
             else { const url = t.replace(/[.,;:!?)]+$/, ''); link(url, url, parent); parent.append(t.slice(url.length)); }
             text = text.slice(m.index + t.length);
         }
@@ -135,7 +148,7 @@ const hubMarkdown = (() => {
                     body += '\n' + l;
                 }
                 const d = el('div', 'md-math md-math-block');
-                d.append(math(body.trim()));
+                d.append(tex(body.trim(), true));
                 root.append(d);
             } else if (isRow(line) && isSep(lines[i + 1])) {
                 const aligns = cells(lines[i + 1]).map(c => c.startsWith(':') && c.endsWith(':') ? 'center' : c.endsWith(':') ? 'right' : '');
@@ -185,5 +198,5 @@ const hubMarkdown = (() => {
         return root;
     }
 
-    return { render };
+    return { render, tex };
 })();

@@ -1,0 +1,35 @@
+Leaving the City (ECCV 2026) | What is actually held out?
+
+IDENTITY — Schleiss, Hölzemann, Rouatbi, Fiolka, Pany, Förstner, Cremers,
+"Leaving the City: A Large-Scale Aerial Dataset for Cross-Season Localization in
+Unstructured Environments", Computer Vision – ECCV 2026, LNCS,
+doi:10.1007/978-3-032-37261-1_7; Fraunhofer record publica.fraunhofer.de/handle/publica/526180.
+
+NOT VERIFIED — The official split could not be read. The chapter is not open access
+(OpenAlex: closed), Springer returned no readable content and the Fraunhofer
+record sits behind a bot challenge. No code or data repository was found by
+GitHub search or arXiv. Do not cite a train/validation/test count from
+this explorer. Facts below come from the request that added the dataset: repeated flights
+over 2022–2024, three seasons, archived orthophotos, semantic terrain masks and
+6-DoF ground truth.
+
+TO DO WHEN THE RELEASE IS AVAILABLE — Record the release revision and the authors'
+folder or list, their native roles and counts, and whether validation exists.
+Prefer the official partition for comparable numbers.
+
+RECOMMENDED POLICY IF NO USABLE OFFICIAL SPLIT EXISTS — leaving-the-city-flight-v1
+  1. Claim to test: localization of a new capture of a known site against an
+     archived orthophoto, or a new site. Name which one before assigning.
+  2. Unit of assignment: flight (with its images, poses, masks and derived tiles).
+     Never split frames of one flight.
+  3. For a new-place claim, merge flights whose footprints overlap, across
+     seasons and years, and assign merged groups. Different seasons over the same
+     ground are the same place; the reference orthophoto must belong to a
+     group's own role, or to the shared map the method is allowed to use.
+  4. Season and year are reporting axes (query season × reference season),
+     not additional splits.
+  5. The archived orthophoto is a map, not a training label for test queries. Poses
+     and masks of validation and test flights stay out of training and tuning.
+Audit all three role pairs with split_audit.py (flight, place, date, platform).
+
+LIMITS — Seasonal change in unstructured terrain is not disaster damage.

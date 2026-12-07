@@ -50,8 +50,12 @@
 
 | Agent backend | Status |
 | --- | --- |
-| [GitHub Copilot CLI](https://docs.github.com/copilot/concepts/agents/about-copilot-cli) | Supported today |
-| Claude Code, Codex, Gemini and others | Not supported yet. Tracked in issue #15 (provider abstraction) |
+| [GitHub Copilot CLI](https://docs.github.com/copilot/concepts/agents/about-copilot-cli) | Supported today (default) |
+| [Google Antigravity CLI (`agy`)](docs/ANTIGRAVITY.md) | Supported today — per-thread or hub-wide (`HUB_AGENT_BACKEND=agy`) |
+| [Claude Code (`claude`)](docs/AGENT_BACKENDS.md#claude-code) | Supported — per-thread or hub-wide (`HUB_AGENT_BACKEND=claude`); tested against a fake CLI only |
+| [OpenAI Codex CLI (`codex`)](docs/AGENT_BACKENDS.md#openai-codex) | Supported — per-thread or hub-wide (`HUB_AGENT_BACKEND=codex`); tested against a fake CLI only |
+
+Setup for every backend, side by side: **[docs/AGENT_BACKENDS.md](docs/AGENT_BACKENDS.md)**.
 
 The workspace itself (chat, notes, tasks, issues, launcher) needs no agent at all.
 
@@ -61,11 +65,13 @@ The workspace itself (chat, notes, tasks, issues, launcher) needs no agent at al
 - **Notes** – markdown with preview, autosave, conflict detection so two people never silently overwrite each other.
 - **Tasks** – lists with progress, priority stars, undo and clear-completed.
 - **Issues** – report bugs, features, tasks and questions; triage with status, priority, assignee, labels and due dates; discuss in markdown comments; follow an activity history through to done. List and board views, search, filters and sorting. Stored in `data/issues.json`.
+- **Research log** – the project's scientific memory: a knowledge graph of directions, prior art, methods, interventions, experiments, diagnoses, insights, decisions and corrections. Browse it as a **Graph** (lineage), **Timeline** or **Catalog**. Each entry opens a report with an executive summary and verdict, a method contract (inputs, outputs, success criteria), a clickable pipeline whose blocks expand into their mechanism, an intervention registry (I₁, I₂… with what has explored each), results, limitations, prior art and history. Evidence status (proposed → supported/contradicted) is kept separate from completion. Math renders with vendored KaTeX. Agents must follow [docs/RESEARCH_LOG_PROTOCOL.md](docs/RESEARCH_LOG_PROTOCOL.md) (also at `#log/protocol`). Stored in `data/log.json`; see [How it works](docs/HOW_IT_WORKS.md#research-log).
 - **Icons** – pick an emoji icon for any channel, note or task list, and use the ☺ button in any text field to insert emoji.
 - **Templates** – start from built-ins or save your own.
 - **Trash** – deleted items (and their messages/tasks) are recoverable.
 - **Project launcher** – cards that start and open local apps on demand.
-- **Private AI threads (optional)** – hand a task to a GitHub Copilot CLI agent and follow the conversation.
+- **[Dataset Explorer](disaster_explorer/README.md)** – compare real pre/post satellite chips, georeferenced disaster maps and post-event 3D point clouds. The guide covers local data installation and full-release import options.
+- **Private AI threads (optional)** – hand a task to a Copilot, Antigravity, Claude Code or Codex agent and follow the conversation.
 
 ## Quick start
 
@@ -79,26 +85,27 @@ Run it permanently as a systemd user service (starts at login, restarts on failu
 
 ```bash
 ./install.sh                 # dashboard on localhost
-./install.sh --agents        # also the AI-thread coordinator
+./install.sh --agents        # also the AI-thread coordinator (Copilot default)
+./install.sh --agents --backend=agy|claude|codex   # pick the default agent backend
 ./install.sh --lan           # reachable from other devices (see Security)
 ```
 
-`python3 launch.py` starts the service if needed and opens your browser.
+`python3 launch.py` starts the service if needed and opens your browser. Run `make doctor` to verify installed agent CLIs and available models.
 
-Requirements: Python 3 (developed on 3.12), Linux with systemd for the service (the server itself runs anywhere Python does). The agent feature additionally needs the [Copilot CLI](https://docs.github.com/copilot/concepts/agents/about-copilot-cli).
+Requirements: Python 3 (developed on 3.12), Linux with systemd for the service (the server itself runs anywhere Python does). The agent feature additionally needs at least one agent CLI: [Copilot](https://docs.github.com/copilot/concepts/agents/about-copilot-cli), [Antigravity](docs/ANTIGRAVITY.md), [Claude Code or Codex](docs/AGENT_BACKENDS.md).
 
 ## Using it
 
 | Where | What to do |
 | --- | --- |
-| Header tabs | Switch between Projects, Chat, Notes, Tasks, Issues. The trash icon opens recoverable deletions. |
+| Header tabs | Switch between Projects, Chat, Notes, Tasks, Issues, Log. The trash icon opens recoverable deletions. |
 | Left list | Search, create (**New …**) or **Use template…**. |
 | Title bar | Click the icon square to choose or remove an icon; edit the name inline. |
 | Project badge | Pick a **Project** in the title bar of a note, task list or chat channel, or in an issue's form/sidebar. The badge shows in lists; agents started from it are told the project and run in its directory (registry: `projects.py`). |
 | Any text field | Click ☺ to insert an emoji at the cursor. |
 | Notes | Edit/Preview toggle, Pin, **Ctrl/⌘+S** to save now. Everything else autosaves. |
 
-Links are shareable: `#chat/3`, `#notes/7`, `#tasks/1`.
+Links are shareable: `#chat/3`, `#notes/7`, `#tasks/1`, `#log/4`. Writing `log#4` in chat, notes or issues links to that log entry.
 
 ## Configuration
 
@@ -107,7 +114,11 @@ Links are shareable: `#chat/3`, `#notes/7`, `#tasks/1`.
 | `python3 server.py --port N` | `8765` | HTTP port |
 | `PROJECT_HUB_HOST` | `0.0.0.0` when run directly; `127.0.0.1` via `install.sh` | Interface to bind |
 | `HUB_AGENT_WORKERS` | `3` | Parallel agent jobs (1–16) |
+| `HUB_AGENT_BACKEND` | `copilot` | Default agent backend (`copilot`, `agy`, `claude` or `codex`) |
 | `HUB_COPILOT` | `~/.local/bin/copilot` | Path to the Copilot CLI |
+| `HUB_AGY` | `agy` on `PATH` | Path to the Antigravity CLI (`agy`) |
+| `HUB_CLAUDE` | `claude` on `PATH` | Path to the Claude Code CLI |
+| `HUB_CODEX` | `codex` on `PATH` | Path to the Codex CLI |
 | `HUB_AGENT_CWD` | `$HOME` | Working directory for agents |
 
 Your data lives in `data/` (git-ignored): `workspace.json` (with a `.bak`) and `data/agents/` (SQLite + operator key). Back up that folder.
@@ -115,6 +126,15 @@ Your data lives in `data/` (git-ignored): `workspace.json` (with a `.bak`) and `
 ### Project cards
 
 The launcher cards are defined in `Launcher` in `server.py` and point at local folders. They show as "unavailable" if the folder is missing. Edit or remove them to suit your machine; the workspace (chat/notes/tasks) works without them.
+
+**Temporal Feature Survival Atlas** opens on the Hub machine at `http://127.0.0.1:8036/`. Start runs `python3 serve.py --port 8036` from `~/pointmatch-atlas/temporal_survival`, unless `/api/health` already identifies the app. The app must bind to loopback; there is no Hub proxy for remote browsers.
+
+The localization Atlas has two separate app entrypoints:
+
+- **OrthoTrack / OrthoLoc:** `http://127.0.0.1:8011/orthotrack` — tracking, historical experiments, and their evaluations.
+- **Drone & Aerial:** `http://127.0.0.1:8011/aerial` — aerial datasets, coarse localization, diagnostics, and general experiments.
+
+Both reuse `atlas-orthotrack.service`, its existing data and cache, and `/api/health`; opening either does not start a second inference backend. The old `localization` launch ID opens Drone & Aerial instead of starting a combined app on port 8010. Its project badge and existing workspace history remain valid. The independent Drone & Aerial Explorer on port 8012 is unchanged.
 
 ## Security
 

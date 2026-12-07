@@ -12,7 +12,7 @@
   const raw = (value, label = "Inspect complete record") => `<details data-preserve="${esc(label)}"><summary>${esc(label)}</summary><pre>${esc(JSON.stringify(value ?? null, null, 2))}</pre></details>`;
   const badge = value => {
     const label = value && typeof value === "object" ? [value.status, value.verdict, value.label].find(v => typeof v === "string") || "Structured record" : text(value, "not assessed");
-    return `<span class="badge ${esc(label.replace(/[^a-z]/g, ""))}">${esc(label)}</span>`;
+    return `<span class="badge ${esc(label.toLowerCase().replace(/[^a-z]/g, ""))}">${esc(label)}</span>`;
   };
   const accessBadge = value => badge(value && typeof value === "object" ? value.read ? "Read scope recorded" : "Verification details" : value);
   const originBadge = (record, fallback = "") => badge({
@@ -70,12 +70,12 @@
     validation: '<path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6zM8 12l3 3 5-6"/>',
     methodology: '<rect x="8" y="2" width="8" height="5" rx="1"/><path d="M12 7v4M5 11h14M5 11v5m14-5v5"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/>'
   };
-  const views = { observatory: "Observatory", library: "Paper library", tensions: "Scientific tensions", board: "Opportunity board", validation: "Validation lab", methodology: "Methodology" };
+  const views = { observatory: "Overview", library: "Paper library", tensions: "Scientific tensions", board: "Opportunity board", validation: "Results & decisions", methodology: "Methodology" };
   const statuses = ["newly proposed", "awaiting evidence", "novelty audit", "reviewer assessment", "experiment ready", "experimenting", "promising", "rejected", "deferred"];
   const ui = {
     view: Object.hasOwn(views, location.hash.slice(1)) ? location.hash.slice(1) : "observatory",
     campaign: new URLSearchParams(location.search).get("campaign") || "",
-    paper: "", tension: "", job: "", opportunity: "", validation: "", candidateTab: "Evidence",
+    paper: "", tension: "", job: "", opportunity: "", validation: new URLSearchParams(location.search).get("validation") || "", candidateTab: "Evidence",
     compare: new Set(), comparing: false, method: "retrieve", foundation: "", filters: {}, sort: "priority",
     boardQuery: "", boardStatus: "", boardDimension: "", traceQuery: "", lastSnapshot: "", loaded: false, refreshing: false,
     mutation: false, rendered: false, dirty: false
@@ -85,7 +85,7 @@
   const campaign = () => typeof state.campaign === "object" && state.campaign !== null ? state.campaign : state.campaigns.find(c => c.id === (ui.campaign || state.campaign)) || null;
   const selected = (type, id) => list(state[type]).find(item => String(item.id) === String(id));
   const ids = value => list(value).map(v => typeof v === "object" ? v.id || v.paper_id : v);
-  const heading = (eyebrow, title, description, actions = "") => `<div class="page-heading"><div><span class="eyebrow">${esc(eyebrow)}</span><h1>${esc(title)}</h1><p>${esc(description)}</p></div><div class="actions">${actions}</div></div>`;
+  const heading = (eyebrow, title, description, actions = "") => `<div class="page-heading"><div><span class="eyebrow">${esc(eyebrow)}</span><h1>${esc(title)}</h1>${description ? `<p>${esc(description)}</p>` : ""}</div><div class="actions">${actions}</div></div>`;
 
   function rich(value, fallback = "Not recorded. This remains an evidence gap.", depth = 0) {
     if (value == null || value === "" || (Array.isArray(value) && !value.length)) return `<p class="hint">${esc(fallback)}</p>`;
@@ -193,7 +193,8 @@
       fields: [...form.elements].filter(el => el.name).map(el => [el.name, el.value])
     })) : [];
     const open = new Set([...root.querySelectorAll("details[open]")].map(el => el.dataset.preserve));
-    const scroll = [...root.querySelectorAll(".board,.trace-list,.table-wrap")].map(el => [el.className, el.scrollLeft, el.scrollTop]);
+    const scrollKey = el => el.id || el.getAttribute("aria-label") || el.className;
+    const scroll = [...root.querySelectorAll(".board,.trace-list,.table-wrap")].map(el => [scrollKey(el), el.scrollLeft, el.scrollTop]);
     const active = document.activeElement;
     const focus = active && root.contains(active) ? { id: active.id, action: active.dataset.action, entity: active.dataset.id } : null;
     const bodies = { observatory, library, tensions, board, validation, methodology };
@@ -206,7 +207,7 @@
     }
     root.setAttribute("aria-busy", "false");
     for (const el of root.querySelectorAll("details")) if (open.has(el.dataset.preserve)) el.open = true;
-    for (const [cls, left, top] of scroll) { const el = [...root.querySelectorAll(".board,.trace-list,.table-wrap")].find(node => node.className === cls); if (el) { el.scrollLeft = left; el.scrollTop = top; } }
+    for (const [key, left, top] of scroll) { const el = [...root.querySelectorAll(".board,.trace-list,.table-wrap")].find(node => scrollKey(node) === key); if (el) { el.scrollLeft = left; el.scrollTop = top; } }
     if (focus) {
       const el = focus.id ? document.getElementById(focus.id) : [...root.querySelectorAll("[data-action]")].find(node => node.dataset.action === focus.action && node.dataset.id === focus.entity);
       el?.focus({ preventScroll: true });
@@ -233,8 +234,29 @@
   }
 
   function observatory() {
+    const c = campaign(), v = defaultValidation();
+    if (!c || !v) return operations();
+    const pose = poseStudy(v);
+    const active = ["running", "queued", "starting"].includes(c.status);
+    return heading("EVIDENCE / DECISION / NEXT STEP", "Research overview", "",
+      button("Inspect evidence", "open-validation", `data-id="${esc(v.id)}"`, "primary") +
+      (active ? button("Ⅱ Pause", "campaign-pause") + button("Cancel", "campaign-cancel", "", "danger") : badge(c.status))) +
+      `<div class="research-brief">
+        <section class="panel finding-panel"><div class="panel-head"><div><span class="eyebrow">SAVED STUDY / RECORDED VERDICT</span><h2>${esc(v.title || v.name || "Saved study")}</h2></div>${badge(v.verdict || v.status)}</div>
+          <div class="panel-body">${pose ? poseHeadline(v) : rich(v.summary || v.expected || v.criteria)}
+            ${pose ? '<div class="actions space-top"><a class="button" href="/atlas.html">Explore Failure Atlas</a></div>' : ""}
+          </div></section>
+        <aside class="panel next-step"><div class="panel-head"><h2>${pose ? "What is still unresolved?" : "What can I decide next?"}</h2></div><div class="panel-body">
+          ${pose ? `<h3>Which component causes the wrong poses?</h3><p>${esc(text(v.observed.correspondence_status, "Independent correspondence accuracy is not recorded."))}</p><p>Review the original pairs and landmarks in PointMatch. Agreement between estimators is not independent ground truth.</p>${button("Review image pairs", "review-validation-cases", `data-id="${esc(v.id)}"`, "cyan")}<p class="hint">Opens saved evidence. Does not start inference or agents.</p>` : `<p>Compare the observed outcome with its criteria and evidence gaps before accepting the recorded verdict.</p>${button("Read results and limitations", "open-validation", `data-id="${esc(v.id)}"`)} `}
+        </div></aside>
+      </div>
+      ${pose ? `<div class="notice scope-note"><strong>Scope, not generalization.</strong> ${esc(text(v.observed.prospective_scene_validation, "Prospective scene validation is not recorded."))}</div>` : ""}
+      <details class="panel operations-disclosure" id="campaign-operations" data-preserve="operations-${esc(c.id)}"><summary id="operations-summary">Campaign controls, tasks & resource use <span>${esc(c.status)} · ${state.jobs.length} saved tasks</span></summary><div class="panel-body"><div class="actions space-bottom">${campaignActions()}</div>${operations(true)}</div></details>`;
+  }
+
+  function operations(embedded = false) {
     const c = campaign();
-    const title = heading("RESEARCH OPERATIONS", "Campaign observatory", "Follow actual work, inspect its evidence, and intervene when a line of inquiry needs to change.", campaignActions());
+    const title = embedded ? "" : heading("RESEARCH OPERATIONS", "Campaign observatory", "Follow actual work, inspect its evidence, and intervene when a line of inquiry needs to change.", campaignActions());
     if (!c) return title + noCampaign();
     const config = c.config || {};
     const j = selected("jobs", ui.job);
@@ -409,11 +431,102 @@
     return heading("SIDE-BY-SIDE RESEARCH JUDGMENT", "Compare candidates", "Read comparable evidence and unresolved risks. There is no composite novelty score.", button("← Back to board", "back-board")) + `<div class="compare-grid columns-${Math.max(items.length, 1)}">${items.map(o => `<section class="panel"><div class="panel-body"><div class="row-top">${badge(o.status)}<span class="hint">Priority: ${esc(priorityLabel(o.priority))}</span></div><h2 class="inspector-title">${esc(o.title)}</h2>${button("Open deep dive →", "open-opportunity", `data-id="${esc(o.id)}"`, "small cyan")}${criteria.map(([label, key]) => `<section class="comparison-field"><h3>${label}</h3>${rich(o[key])}</section>`).join("")}</div></section>`).join("")}</div>`;
   }
 
+  function defaultValidation() {
+    // Only explicit decision links establish relevance; record IDs are not dates.
+    const linked = state.decisions.filter(d => selected("validations", d.validation_id));
+    linked.sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
+    return selected("validations", linked[0]?.validation_id) || selected("validations", "pilot-go-no-go") || state.validations[0];
+  }
+
+  const poseStudy = v => Boolean(v?.observed?.solver_comparison?.p3p?.errors_m && v.observed.fixed_checks);
+  const solverName = key => ({ p3p: "P3P-RANSAC", epnp: "EPNP-RANSAC", magsac: "USAC-MAGSAC" }[key] || key);
+  const count = value => Number.isInteger(value) && value >= 0 ? String(value) : "Not recorded";
+  const fraction = (value, total) => value === 0 && total === 0 ? "0 / 0 · no eligible poses" : Number.isInteger(value) && value >= 0 && Number.isInteger(total) && total > 0 ? `${value} / ${total}` : "Not recorded";
+  const totalCount = (...values) => values.every(v => Number.isInteger(v) && v >= 0) ? values.reduce((a, b) => a + b, 0) : null;
+  const studyDisclosure = (v, key, title, body, id = "") => `<details class="panel study-disclosure" ${id ? `id="${id}"` : ""} data-preserve="${esc(`${campaign()?.id}-${v.id}-${key}`)}"><summary id="${esc(`study-${v.id}-${key}`)}">${esc(title)}</summary><div class="panel-body">${body}</div></details>`;
+
+  function poseHeadline(v) {
+    const o = v.observed, p = o.solver_comparison.p3p;
+    return `<h2 class="finding-title">${p.inaccurate_accepted > 0 ? "Accepted poses can still be wrong." : "Pose acceptance and accuracy are different outcomes."}</h2>
+      <p class="study-scope">${count(o.cohort_size)} image pairs · ${count(o.scene_count)} scenes · Primary estimator: ${esc(solverName("p3p"))}</p>
+      <p class="hint accuracy-contract">${esc(text(list(v.cases)[0]?.expected, "Accuracy is defined by this study's reference criterion, not by estimator consensus."))}</p>
+      <dl class="evidence-metrics">
+        <div><dt>Accepted, but inaccurate</dt><dd class="error-value">${fraction(p.inaccurate_accepted, totalCount(p.accurate_accepted, p.inaccurate_accepted))}</dd><p>of accepted primary poses</p></div>
+        <div><dt>Accurately localized</dt><dd>${fraction(p.accurate_accepted, o.cohort_size)}</dd><p>of all image pairs</p></div>
+        <div><dt>Point-match accuracy</dt><dd class="metric-text">${o.correspondence_accuracy == null ? "Unmeasured" : esc(text(o.correspondence_accuracy))}</dd><p>separate from pose accuracy</p></div>
+      </dl>`;
+  }
+
+  function solverComparison(v) {
+    const o = v.observed;
+    return `<div class="table-wrap" tabindex="0" role="region" aria-label="Pose estimator comparison"><table class="evidence-table"><caption>Same saved pairs; all outcomes retained. Accuracy uses the recorded reference criterion above.</caption>
+      <thead><tr><th scope="col">Estimator</th><th scope="col">Accurate accepted</th><th scope="col">Inaccurate accepted</th><th scope="col">No accepted pose</th><th scope="col">All ${count(o.cohort_size)} pairs</th></tr></thead><tbody>
+      ${Object.entries(o.solver_comparison).map(([key, r]) => {
+        const values = [r.accurate_accepted, r.inaccurate_accepted, r.no_pose];
+        const complete = o.cohort_size > 0 && totalCount(...values) === o.cohort_size;
+        let x = 0;
+        const bars = complete ? values.map((value, i) => {
+          const width = value / o.cohort_size * 180, start = x; x += width;
+          return `<rect class="outcome-${i}" x="${start}" y="0" width="${width}" height="12"/>`;
+        }).join("") : "";
+        return `<tr><th scope="row">${esc(solverName(key))}${key === "p3p" ? '<small>Primary estimator</small>' : ""}</th>${values.map((n, i) => `<td class="outcome-text-${i}">${count(n)}</td>`).join("")}<td>${complete ? `<svg class="outcome-bar" viewBox="0 0 180 12" aria-hidden="true">${bars}</svg>` : "Incomplete counts"}</td></tr>`;
+      }).join("")}</tbody></table></div>`;
+  }
+
+  function rejectionChecks(v) {
+    const p = v.observed.solver_comparison.p3p;
+    const labels = {
+      accept_all: "Accept all · control", reject_all: "Reject all · control",
+      support_10pct: "Inlier fraction ≥ 0.10", hull_10pct: "Minimum inlier hull coverage ≥ 0.10",
+      epnp_agreement_10m: "P3P / EPNP agreement ≤ 10 m", magsac_agreement_10m: "P3P / MAGSAC agreement ≤ 10 m",
+      spatial_split_agreement_10m: "Spatial-half stability ≤ 10 m", spatial_split_support_10pct: "Spatial-half support ≥ 0.10"
+    };
+    return `<p>Compare both columns: rejecting every wrong pose is not useful if the accurate poses are rejected too. These are fixed checks on the same primary estimates, not independent-scene validation.</p>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Fixed pose rejection checks"><table class="evidence-table"><thead><tr><th scope="col">Check</th><th scope="col">Wrong poses rejected</th><th scope="col">Accurate poses retained</th><th scope="col">Wrong poses retained</th><th scope="col">Abstained</th></tr></thead><tbody>
+      ${Object.entries(v.observed.fixed_checks).map(([key, r]) => { const c = r.counts || {}; return `<tr><th scope="row">${esc(labels[key] || key.replaceAll("_", " "))}</th><td>${fraction(c.inaccurate_rejected, p.inaccurate_accepted)}</td><td>${fraction(c.accurate_retained, p.accurate_accepted)}</td><td>${count(c.inaccurate_retained)}</td><td>${count(c.abstained)}</td></tr>`; }).join("")}
+      </tbody></table></div><p class="hint">${count(p.no_pose)} ${p.no_pose === 1 ? "pair had" : "pairs had"} no accepted primary pose and ${p.no_pose === 1 ? "is" : "are"} outside the accepted-pose denominators.</p>`;
+  }
+
+  function sceneCalibration(v) {
+    if (!Object.values(v.observed.scene_folds || {}).some(r => list(r.folds).length)) return '<p>Scene-held-out calibration is not recorded. This is not evidence of generalization.</p>';
+    return `<p>Retrospective leave-one-scene-out calibration. An unavailable threshold means abstention, not successful rejection. This does not establish accuracy on new scenes.</p>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Scene-held-out calibration"><table class="evidence-table"><thead><tr><th scope="col">Measurement</th><th scope="col">Held-out scene</th><th scope="col">Accurate training poses</th><th scope="col">Threshold / availability</th></tr></thead><tbody>
+      ${Object.entries(v.observed.scene_folds || {}).flatMap(([key, r]) => list(r.folds).map(f => `<tr><th scope="row">${esc(key.replaceAll("_", " "))}</th><td>${esc(f.heldout_scene)}</td><td>${count(f.training_accurate_accepted)}</td><td>${f.threshold == null ? esc(f.unavailable_reason || "Unavailable; abstained") : esc(text(f.threshold))}</td></tr>`)).join("")}
+      </tbody></table></div>`;
+  }
+
+  function validationCases(v) {
+    if (poseStudy(v)) {
+      const solvers = Object.keys(v.observed.solver_comparison);
+      return `<p>Horizontal position error in metres. A missing accepted pose is not zero error. Pair review belongs in PointMatch; opening a link does not create annotations.</p>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Per-pair position errors"><table class="evidence-table case-results"><thead><tr><th scope="col">Original pair & independent review</th>${solvers.map(key => `<th scope="col">${esc(solverName(key))}<small>Error · m</small></th>`).join("")}</tr></thead><tbody>
+        ${list(v.cases).map(test => `<tr><th scope="row"><span class="case-id">${esc(test.title || test.name)}</span><small>${esc(text(test.status))}</small><div class="case-review">${rich(test.evidence)}</div></th>${solvers.map(key => { const value = test.observed?.[key]; return `<td>${value === null ? '<span class="muted">No accepted pose</span>' : typeof value === "number" && Number.isFinite(value) ? value.toFixed(2) : "Not recorded"}</td>`; }).join("")}</tr>`).join("")}
+        </tbody></table></div>`;
+    }
+    return list(v.cases).map((test, i) => typeof test === "object" && test !== null ? `<section class="section"><div class="row-top"><h3>${esc(test.title || test.name || `Case ${i + 1}`)}</h3>${badge(test.verdict || test.status)}</div><div class="prior-art-grid"><div><h4>Expected</h4>${rich(test.expected || test.criteria)}</div><div><h4>Observed</h4>${rich(test.observed ?? test.actual)}</div></div>${section("Evidence", test.evidence)}</section>` : section(`Case ${i + 1}`, test)).join("");
+  }
+
   function validation() {
-    const v = selected("validations", ui.validation) || selected("validations", "pilot-go-no-go") || state.validations[0];
-    return heading("SCIENTIFIC / OPERATIONAL CHECKS", "Validation lab", "Inspect what was expected, what was observed, and whether the available evidence is sufficient.") +
-      '<div class="notice"><strong>Validation is not a badge of scientific truth.</strong> Operational tests, literature checks, and experimental results have different scopes. Read each record’s limitations.</div>' +
-      `<div class="split wide"><section class="panel">${state.validations.length ? state.validations.map(record => `<button class="validation-row" data-action="inspect-validation" data-id="${esc(record.id)}" aria-pressed="${v?.id === record.id}"><div class="row-top"><span class="mono">${esc(record.kind || record.id)}</span>${badge(record.verdict || record.status)}</div><h3>${esc(record.title || record.name || "Validation record")}</h3><p class="hint">${esc(short(record.summary || record.criteria || "Open the record to inspect evidence."))}</p></button>`).join("") : empty("No validation evidence available", "Actual validation records will appear here. No success rate or test result is inferred from an empty collection.")}</section><section class="panel">${v ? `<div class="panel-head"><h2>${esc(v.title || v.name || "Validation detail")}</h2>${badge(v.verdict || v.status)}</div><div class="panel-body">${section("Acceptance criteria", v.criteria || v.expected)}${section("Observed outcome", v.observed || v.summary)}${list(v.cases).map((test, i) => typeof test === "object" && test !== null ? `<section class="section"><div class="row-top"><h3>${esc(test.title || test.name || `Case ${i + 1}`)}</h3>${badge(test.verdict || test.status)}</div><div class="prior-art-grid"><div><h4>Expected</h4>${rich(test.expected || test.criteria)}</div><div><h4>Observed</h4>${rich(test.observed || test.actual)}</div></div>${section("Evidence", test.evidence)}${raw(test, `Inspect case ${i + 1}`)}</section>` : section(`Case ${i + 1}`, test)).join("")}${section("Evidence", v.evidence)}${section("Failures", v.failures, "No failure list supplied. This is not proof that all checks passed.")}${section("Limitations", v.limitations)}${raw(v, "Inspect full validation record")}</div>` : empty("Evidence before verdict", "Choose a validation run to inspect its criteria, observed results, and remaining limitations.")}</section></div>`;
+    const v = selected("validations", ui.validation) || defaultValidation();
+    const title = heading("SAVED STUDIES / INSPECTABLE EVIDENCE", "Results & decisions", "",
+      v && list(v.cases).length ? button("Inspect cases", "review-validation-cases", `data-id="${esc(v.id)}"`, "primary") : "");
+    if (!v) return title + empty("No validation evidence available", "No result or success rate is inferred from an empty collection.");
+    ui.validation = v.id;
+    updateURL();
+    const pose = poseStudy(v);
+    return title + `<div class="study-picker"><label for="validation-select">Saved study</label><select id="validation-select">${state.validations.map(record => `<option value="${esc(record.id)}" ${v.id === record.id ? "selected" : ""}>${esc(record.title || record.name || record.id)}</option>`).join("")}</select><span class="hint">${state.validations.length} saved records · different scientific scopes</span></div>
+      <section class="panel study-summary"><div class="panel-head"><h2>${esc(v.title || v.name || "Validation detail")}</h2>${badge(v.verdict || v.status)}</div><div class="panel-body">
+        ${pose ? poseHeadline(v) + solverComparison(v) : section("Observed outcome", v.summary ?? (typeof v.observed === "object" ? null : v.observed), "No outcome summary supplied. Inspect the recorded observations and cases below.")}
+        ${!pose ? section("Acceptance criteria", v.criteria || v.expected) : ""}
+      </div></section>
+      ${pose ? `<div class="study-boundaries"><div><h3>Correspondence truth</h3><p>${esc(text(v.observed.correspondence_status))}</p></div><div><h3>Unseen-scene validation</h3><p>${esc(text(v.observed.prospective_scene_validation))}</p></div></div>
+        ${studyDisclosure(v, "checks", "Compare pose-rejection checks", rejectionChecks(v))}
+        ${studyDisclosure(v, "scenes", "Inspect scene-held-out calibration · retrospective", sceneCalibration(v))}` : ""}
+      ${!pose && v.observed != null && typeof v.observed === "object" ? studyDisclosure(v, "observed", "Inspect recorded observations", rich(v.observed)) : ""}
+      ${list(v.cases).length ? studyDisclosure(v, "cases", `Inspect ${list(v.cases).length} ${list(v.cases).length === 1 ? "case" : "cases"}${pose ? " & review original pairs" : ""}`, validationCases(v), "validation-cases") : ""}
+      <section class="panel study-limits"><div class="panel-head"><h2>What this does not establish</h2></div><div class="panel-body">${rich(v.limitations, "No limitations supplied. This is not proof that all checks passed.")}${v.failures?.length ? section("Unresolved failures", v.failures) : ""}</div></section>
+      ${studyDisclosure(v, "provenance", "Protocol, evidence & resource use", `${section("Acceptance criteria", v.criteria || v.expected)}${section("Source evidence", v.evidence)}${v.cost_ledger ? section("Cost ledger", v.cost_ledger) : ""}${pose ? `<dl class="facts">${fact("CPU seconds", measured(v.observed.cpu_seconds))}${fact("Wall seconds", measured(v.observed.wall_seconds))}${fact("New inference runs", measured(v.observed.new_inferences))}${fact("GPU hours", measured(v.observed.gpu_hours))}</dl>` : ""}`)}
+      ${studyDisclosure(v, "raw", "Inspect full validation record", `<pre>${esc(JSON.stringify(v, null, 2))}</pre>`)}`;
   }
 
   const methods = {
@@ -493,6 +606,7 @@
   function updateURL() {
     const url = new URL(location.href);
     if (ui.campaign) url.searchParams.set("campaign", ui.campaign); else url.searchParams.delete("campaign");
+    if (ui.validation) url.searchParams.set("validation", ui.validation); else url.searchParams.delete("validation");
     url.hash = ui.view;
     history.replaceState(null, "", url);
   }
@@ -530,7 +644,12 @@
     else if (action === "job-redirect") openModal("Redirect research task", "Supply the specific source, mechanism, or control this task should investigate.", '<label class="field">New retrieval query<textarea name="query" required></textarea></label>', "redirect-form", "Redirect task", `data-id="${esc(id)}"`);
     else if (action === "inspect-job") { ui.job = id; render(); }
     else if (action === "close-job") { ui.job = ""; render(); }
-    else if (action === "open-job") { ui.job = id; navigate("observatory"); }
+    else if (action === "open-job" || action === "go-observatory") {
+      if (action === "open-job") ui.job = id;
+      navigate("observatory");
+      const operations = $("#campaign-operations");
+      if (operations) { operations.open = true; operations.scrollIntoView({ block: "start" }); }
+    }
     else if (action === "inspect-paper" || action === "landscape-paper") { ui.paper = id; render(); $("#paper-inspector").scrollIntoView({ block: "nearest" }); }
     else if (action === "open-paper") { ui.paper = id; navigate("library"); }
     else if (action === "close-paper") { ui.paper = ""; render(); }
@@ -543,8 +662,14 @@
     else if (action === "compare") { ui.comparing = true; render(); }
     else if (action === "clear-filters") { ui.filters = {}; render(); }
     else if (action === "filter-family") { ui.filters.family = target.dataset.family; render(); $("#filter-family")?.focus({ preventScroll: true }); }
-    else if (action === "inspect-validation") { ui.validation = id; render(); }
-    else if (action === "go-observatory") navigate("observatory");
+    else if (action === "open-validation" || action === "review-validation-cases") {
+      ui.validation = id;
+      navigate("validation");
+      if (action === "review-validation-cases") {
+        const cases = $("#validation-cases");
+        if (cases) { cases.open = true; $("summary", cases).focus(); cases.scrollIntoView({ block: "start" }); }
+      }
+    }
     else if (action === "go-library") navigate("library");
     else if (action === "investigate") {
       if (!campaign()) { toast("Create a campaign before investigating a direction."); return; }
@@ -603,7 +728,8 @@
       if (ui.refreshing) {
         const wait = setInterval(() => { if (!ui.refreshing) { clearInterval(wait); void refresh(true); } }, 50);
       } else await refresh(true);
-    } else if (target.dataset.libraryFilter) { ui.filters[target.dataset.libraryFilter] = target.value; render(); }
+    } else if (target.id === "validation-select") { ui.validation = target.value; render(); }
+    else if (target.dataset.libraryFilter) { ui.filters[target.dataset.libraryFilter] = target.value; render(); }
     else if (target.id === "board-sort") { ui.sort = target.value; render(); }
     else if (target.id === "board-status") { ui.boardStatus = target.value; render(); }
     else if (target.id === "board-dimension") { ui.boardDimension = target.value; render(); }

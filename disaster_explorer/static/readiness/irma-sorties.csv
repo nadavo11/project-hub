@@ -1,0 +1,151 @@
+record_id,section,image_flag,video_flag,photogrammetry_flag,pictures,videos,mission_lat,mission_lon,platform,control,day,start_time,duration_hms,travel_m,max_speed_ms,max_altitude_m
+09122017_GoodlandMapping_Goodland,Mission inventory,✔,✖,✔,695,0,,,DJI/Mavic Pro,PP,9/12/2017,,,,,
+09122017_GoodlandWaterTankAndRepump_Goodland,Mission inventory,✔,✔,✖,59,2,25.932426900004,-81.656211015811,DJI/Mavic Pro,FPV,9/12/2017,12:59:54,0:08:44,2334,11.4,39
+09132017_JailCenter_Immokalee,Mission inventory,✔,✔,✖,6,1,26.396637660782,-81.411011140726,DJI/Mavic Pro,FPV,9/13/2017,12:07:24,0:12:55,2772,9.9,102
+09132017_JailCenterFacilities_Immokalee,Mission inventory,✔,✔,✖,4,1,26.396637660782,-81.411011140726,DJI/Mavic Pro,FPV,9/13/2017,12:21:52,0:08:54,2179,9.8,49
+09132017_JailCenterRadioTower_Immokalee,Mission inventory,✔,✖,✖,5,0,,,,FPV,9/13/2017,,,,,
+09132017_Landfill_Immokalee_1,Mission inventory,✔,✔,✖,14,2,26.396637660782,-81.411011140726,DJI/Mavic Pro,FPV,9/13/2017,12:45:13,0:08:56,1990,10.8,82
+09132017_Landfill_Immokalee_2,Mission inventory,,,,,,26.396637660782,-81.411011140726,DJI/Mavic Pro,FPV,,12:55:47,0:05:35,1744,10.3,67
+09132017_ImmokaleeMedicalCenterFireRescue_Immokalee,Mission inventory,✔,✔,✖,10,1,26.396637660782,-81.411011140726,DJI/Mavic Pro,FPV,9/13/2017,13:22:59,0:08:26,1430,9.6,82
+09132017_ISWater_Immokalee,Mission inventory,✔,✔,✖,15,2,26.411248365198,-81.427589271752,DJI/Mavic Pro,FPV,9/13/2017,13:58:05,0:19:36,4888,10.1,82
+09132017_PinecrestElementarySchool_Immokalee,Mission inventory,✔,✔,✖,23,1,,,,FPV,9/13/2017,,,,,
+09132017_IWWater_Immokalee,Mission inventory,✔,✔,✖,23,1,26.411248365198,-81.427589271752,DJI/Mavic Pro,FPV,9/13/2017,14:26:20,0:17:54,5937,10.9,76
+09132017_IHS/IMS_Immokalee_1,Mission inventory,✔,✔,✖,63,2,26.425342607325,-81.424347052696,DJI/Mavic Pro,FPV,9/13/2017,15:28:16,0:16:56,5193,10.2,87
+09132017_IHS/IMS_Immokalee_2,Mission inventory,,,,,,26.425342607325,-81.424347052696,DJI/Mavic Pro,FPV,,15:46:15,0:06:20,2503,10.2,44
+09132017_AvalonElementarySchool_Naples,Mission inventory,✔,✔,✖,65,1,26.109048618034,-81.764525845531,DJI/Mavic Pro,FPV,9/13/2017,17:08:09,0:10:09,3570,9.4,30
+09132017_CollierCountyComplex_Naples,Mission inventory,✔,✔,✖,10,1,26.133727036752,-81.768556094006,DJI/Mavic Pro,FPV,9/13/2017,16:08:45,0:07:08,1645,9.2,33
+09132017_EastNaplesFireStation21_Naples,Mission inventory,✔,✔,✖,5,1,26.09071819219,-81.731845438911,DJI/Mavic Pro,FPV,9/13/2017,13:13:42,0:04:14,787,9.2,75
+09132017_EastNaplesLibrary_Naples,Mission inventory,✔,✔,✖,6,2,26.099317981436,-81.740243413099,DJI/Mavic Pro,FPV,9/13/2017,13:40:29,0:04:15,775,9.2,51
+09132017_GladesPumpStation_Naples,Mission inventory,✔,✖,✔,304,0,26.123830666983,-81.758900283709,DJI/Mavic Pro,PP,9/13/2017,16:45:39,0:02:34,484,5.9,34
+09132017_PumpControl30600_Naples,Mission inventory,✔,✖,✖,4,0,26.106350554549,-81.75112091221,DJI/Mavic Pro,FPV,9/13/2017,13:53:26,0:01:14,91,4.8,12
+09132017_ShadowlawnElementarySchool_Naples,Mission inventory,✔,✔,✖,55,1,26.133727036752,-81.768556094006,DJI/Mavic Pro,FPV,9/13/2017,15:42:12,0:08:07,2523,9.7,32
+09132017_SudgeonPark_Naples,Mission inventory,✔,✔,✖,1,1,26.114811004148,-81.756782434734,DJI/Mavic Pro,FPV,9/13/2017,14:02:46,0:02:36,706,9.5,52
+09132017_TuscanyVillaOfNaplesWilloughAtNaples_Naples,Mission inventory,✔,✔,✖,13,2,26.09071819219,-81.731845438911,DJI/Mavic Pro,FPV,9/13/2017,13:22:59,0:09:15,2845,9.9,84
+09142017_VillageOaksElementarySchool_Immokalee,Mission inventory,✔,✔,✖,47,1,,,,FPV,9/14/2017,,,,,
+09142017_ImmokaleeGovernmentCenterCCSO_Immokalee,Mission inventory,✔,✔,✖,17,1,,,,FPV,9/14/2017,,,,,
+09142017_ImmokaleeHealthDepartment/Library_Immokalee,Mission inventory,✔,✔,✖,20,1,,,,FPV,9/14/2017,,,,,
+09142017_ImmokaleeTechnicalCollege/DistOffice_Immokalee,Mission inventory,✔,✔,✖,24,2,,,,FPV,9/14/2017,,,,,
+09142017_INWWater/ImmokaleeFireStation31_Immokalee,Mission inventory,✔,✔,✖,21,1,,,,FPV,9/14/2017,,,,,
+09142017_BearCountryLiving_Naples,Mission inventory,✔,✔,✖,5,1,26.305477220057,-81.594040109737,DJI/Mavic Pro,FPV,9/14/2017,12:38:51,0:02:57,689,9,56
+09142017_BigCorkscrewIslandFireStation10_Naples,Mission inventory,✔,✖,✖,10,0,26.279010084475,-81.599277689969,DJI/Mavic Pro,FPV,9/14/2017,13:54:37,0:01:50,299,8.2,28
+09142017_CarnestownGenerator_Ochopee,Mission inventory,✔,✔,✖,13,2,25.909619951429,-81.36454182189,DJI/Mavic Pro,FPV,9/14/2017,12:20:35,0:09:17,1120,9.7,83
+09142017_CarnestownTransferStation_Ochopee,Mission inventory,✔,✖,✖,16,0,25.914689402891,-81.373298488267,DJI/Mavic Pro,FPV,9/14/2017,12:48:23,0:09:37,1828,9.4,42
+09142017_ChokoloskeePostOffice_Chokoloskee,Mission inventory,✔,✔,✖,6,1,25.814995583222,-81.35964562817,DJI/Mavic Pro,FPV,9/14/2017,14:27:10,0:04:29,928,9.7,30
+09142017_ChokoloskeeMapping_Chokoloskee,Mission inventory,✔,✖,✔,349,0,,,,PP,9/14/2017,,,,,
+09142017_CorkscrewSchools_Naples,Mission inventory,✔,✔,✖,60,1,26.292872235457,-81.586568705182,DJI/Mavic Pro,FPV,9/14/2017,12:50:51,0:09:34,3914,10.7,53
+09142017_EstatesTaxCollector_Naples,Mission inventory,✔,✖,✖,4,0,26.231694065033,-81.606820644646,DJI/Mavic Pro,FPV,9/14/2017,15:07:26,0:01:17,171,8.7,42
+09142017_EvergaldesAirport_EvergladesCity,Mission inventory,✔,✔,✖,31,2,25.848791362528,-81.38900983337,DJI/Mavic Pro,FPV,9/14/2017,15:08:45,0:10:42,2337,11.7,64
+09142017_EvergaldesCityHall_EvergladesCity,Mission inventory,✔,✖,✖,4,0,25.862691956276,-81.386459591478,DJI/Mavic Pro,FPV,9/14/2017,15:36:31,0:09:02,2360,10.9,67
+09142017_EvergaldesCitySchool_EvergladesCity,Mission inventory,✔,✖,✖,13,0,,,,FPV,9/14/2017,,,,,
+09142017_EvergaldesCityPostOffice_EvergladesCity,Mission inventory,✔,✖,✖,5,0,25.862691956276,-81.386459591478,DJI/Mavic Pro,FPV,9/14/2017,15:56:53,0:03:05,363,9.2,35
+09142017_Fairgrounds_Naples,Mission inventory,✔,✔,✖,24,1,26.305477220057,-81.594040109737,DJI/Mavic Pro,FPV,9/14/2017,11:39:10,0:10:01,3050,9.5,84
+09142017_I75MM63_CollierCounty,Mission inventory,✔,✔,✖,12,3,26.167376333739,-81.075423698383,DJI/Mavic Pro,FPV,9/14/2017,11:32:07,0:08:48,1664,10,71
+09142017_ImmokaleeBoosterStation_Immokalee,Mission inventory,✔,✖,✖,7,0,26.279010084475,-81.599277689969,DJI/Mavic Pro,FPV,9/14/2017,13:32:15,0:02:03,167,7,21
+09142017_Medic10_Immokalee,Mission inventory,✔,✔,✖,10,2,,,,FPV,9/14/2017,,,,,
+09142017_OchopeeFireStation_Ochopee,Mission inventory,✔,✔,✖,6,1,25.895614829695,-81.281503139042,DJI/Mavic Pro,FPV,9/14/2017,13:21:28,0:05:00,501,7.4,60
+09142017_PalmettoRidgeHighSchool_Naples,Mission inventory,✔,✔,✖,52,1,26.292872235457,-81.586568705182,DJI/Mavic Pro,FPV,9/14/2017,13:10:33,0:08:55,3937,11,64
+09142017_ParadiseFacilityHomeCareInc_Naples,Mission inventory,✔,✔,✖,10,1,26.295603997361,-81.608572528735,DJI/Mavic Pro,FPV,9/14/2017,12:21:50,0:03:31,981,9.2,48
+09142017_PortOfTheIslandsFire_Naples,Mission inventory,✔,✔,✖,6,1,25.957545722504,-81.512715268005,DJI/Mavic Pro,FPV,9/14/2017,16:55:49,0:05:04,1125,9.8,59
+09142017_PortOfTheIslandsMapping_Naples,Mission inventory,✔,✖,✔,233,0,,,,PP,9/14/2017,,,,,
+09142017_RawWaterBooster_CollierCounty,Mission inventory,✔,✖,✖,4,0,,,,FPV,9/14/2017,,,,,
+09142017_Station60_EvergladesCity,Mission inventory,✔,✖,✖,4,0,,,,FPV,9/14/2017,,,,,
+09142017_TWFWellhouses_CollierCounty_1,Mission inventory,✔,✖,✖,2,0,26.214024741457,-81.61662070528,DJI/Mavic Pro,FPV,9/14/2017,16:27:40,0:08:23,1708,9.5,69
+09142017_TWFWellhouses_CollierCounty_28,Mission inventory,✔,✖,✖,2,0,,,,FPV,9/14/2017,,,,,
+09142017_TWFWellhouses_CollierCounty_33,Mission inventory,✔,✖,✖,3,0,,,,FPV,9/14/2017,,,,,
+09142017_TWFWellhouses_CollierCounty_2,Mission inventory,✔,✖,✖,4,0,26.214024741457,-81.61662070528,DJI/Mavic Pro,FPV,9/14/2017,16:05:30,0:08:42,2427,9.7,54
+09142017_TWFWellhouses_CollierCounty_3,Mission inventory,✔,✖,✖,3,0,,,,FPV,9/14/2017,,,,,
+09142017_TWFWellhouses_CollierCounty_29,Mission inventory,✔,✖,✖,2,0,,,,FPV,9/14/2017,,,,,
+09142017_TWFWellHouses_CollierCounty_4,Mission inventory,✔,✔,✖,2,1,26.219835984361,-81.606641397014,DJI/Mavic Pro,FPV,9/14/2017,15:50:07,0:03:47,840,9.2,46
+09142017_TWFWellHouses_CollierCounty_6,Mission inventory,✔,✖,✖,2,0,26.219835984361,-81.606641397014,DJI/Mavic Pro,FPV,9/14/2017,15:23:41,0:02:51,654,9.5,36
+09142017_TWFWellHouses_CollierCounty_7,Mission inventory,✔,✖,✖,2,0,,,,FPV,9/14/2017,,,,,
+09142017_TWFWellHouses_CollierCounty_9,Mission inventory,✔,✖,✖,2,0,26.219835984361,-81.606641397014,DJI/Mavic Pro,FPV,9/14/2017,15:23:41,0:02:53,654,9.5,26
+09142017_TWFWellHouses_CollierCounty_10,Mission inventory,✔,✖,✖,2,0,,,,FPV,9/14/2017,,,,,
+09142017_TWFWellHouses_CollierCounty_11,Mission inventory,✔,✖,✖,2,0,26.231694065033,-81.606820644646,DJI/Mavic Pro,FPV,9/14/2017,14:57:40,0:00:45,37,4,18
+09142017_TWFWellHouses_CollierCounty_12,Mission inventory,✔,✖,✖,2,0,26.242597638236,-81.607001031761,DJI/Mavic Pro,FPV,9/14/2017,14:54:25,0:00:35,28,3.8,9
+09142017_TWFWellHouses_CollierCounty_13,Mission inventory,✔,✖,✖,2,0,26.242597638236,-81.607001031761,DJI/Mavic Pro,FPV,9/14/2017,14:51:04,0:00:39,26,3.7,10
+09142017_TWFWellHouses_CollierCounty_14,Mission inventory,✔,✖,✖,3,0,26.242597638236,-81.607001031761,DJI/Mavic Pro,FPV,9/14/2017,14:47:23,0:00:51,50,4,15
+09142017_TWFWellHouses_CollierCounty_15,Mission inventory,✔,✖,✖,2,0,26.242597638236,-81.607001031761,DJI/Mavic Pro,FPV,9/14/2017,14:44:04,0:00:38,20,2.4,8
+09142017_TWFWellHouses_CollierCounty_16,Mission inventory,✔,✖,✖,2,0,26.251795717656,-81.607872528782,DJI/Mavic Pro,FPV,9/14/2017,14:40:13,0:00:40,39,5.3,8
+09142017_TWFWellHouses_CollierCounty_5,Mission inventory,✔,✖,✖,2,0,26.213520641274,-81.59838079238,DJI/Mavic Pro,FPV,9/14/2017,16:47:20,0:07:58,2522,9.4,52
+09142017_TWFWellHouses_CollierCounty_17,Mission inventory,✔,✖,✖,2,0,,,,FPV,9/14/2017,,,,,
+09142017_TWFWellHouses_CollierCounty_18,Mission inventory,✔,✖,✖,3,0,,,,FPV,9/14/2017,,,,,
+09142017_TWFWellHouses_CollierCounty_19,Mission inventory,✔,✖,✖,3,0,26.213520641274,-81.59838079238,DJI/Mavic Pro,FPV,9/14/2017,17:06:02,0:00:53,39,4.7,21
+09142017_TWFWellHouses_CollierCounty_21,Mission inventory,✔,✖,✖,2,0,26.203723708865,-81.605004599854,DJI/Mavic Pro,FPV,9/14/2017,17:31:25,0:08:22,2573,9.5,46
+09142017_TWFWellHouses_CollierCounty_22,Mission inventory,✔,✖,✖,2,0,,,,FPV,9/14/2017,,,,,
+09142017_TWFWellHouses_CollierCounty_23,Mission inventory,✔,✖,✖,4,0,,,,FPV,9/14/2017,,,,,
+09142017_TWFWellHouses_CollierCounty_24,Mission inventory,✔,✖,✖,2,0,,,,FPV,9/14/2017,,,,,
+09142017_TWFWellHouses_CollierCounty_25,Mission inventory,✔,✖,✖,3,0,,,,FPV,9/14/2017,,,,,
+09142017_TWFWellHouses_CollierCounty_27,Mission inventory,✔,✖,✖,2,0,26.203723708865,-81.605004599854,DJI/Mavic Pro,FPV,9/14/2017,17:46:23,0:05:11,1680,9.9,47
+09142017_TWFWellHouses_CollierCounty_31,Mission inventory,✔,✖,✖,2,0,26.251795717656,-81.607872528782,DJI/Mavic Pro,FPV,9/14/2017,14:32:28,0:00:39,40,4.9,11
+09142017_TWFWellHouses_CollierCounty_32,Mission inventory,✔,✖,✖,2,0,26.251795717656,-81.607872528782,DJI/Mavic Pro,FPV,9/14/2017,14:27:22,0:00:45,34,2.7,16
+09142017_TWFWellHouses_CollierCounty_34,Mission inventory,✔,✖,✖,5,0,26.261860181912,-81.607234857879,DJI/Mavic Pro,FPV,9/14/2017,14:20:12,0:02:03,304,8.5,37
+09142017_TWFWellHouses_CollierCounty_37,Mission inventory,✔,✖,✖,2,0,26.261860181912,-81.607234857879,DJI/Mavic Pro,FPV,9/14/2017,14:14:53,0:00:41,42,4.7,14
+09142017_UniversityExtension_Orangetree,Mission inventory,✔,✔,✖,5,1,26.305477220057,-81.594040109737,DJI/Mavic Pro,FPV,9/14/2017,11:08:06,0:03:28,1109,9.8,86
+09152017_EastNaplesFireStation23EMSMEDIC_Naples,Mission inventory,✔,✔,✖,6,1,,,,FPV,9/15/2017,,,,,
+09152017_EdenParkElementarySchool_Immokalee,Mission inventory,✔,✖,✖,9,0,26.433532063676,-81.460521341646,DJI/Mavic Pro,FPV,9/15/2017,15:58:54,0:04:33,1003,11.6,120
+09152017_FireStationMaintenance_Naples,Mission inventory,✔,✔,✖,6,1,26.365093253091,-81.592247075129,DJI/Mavic Pro,FPV,9/15/2017,11:11:28,0:05:12,1003,10.4,29
+09152017_ImmokaleeFireStation32_Immokalee,Mission inventory,✔,✖,✖,7,0,26.341848751174,-81.446515393763,DJI/Mavic Pro,FPV,9/15/2017,16:39:02,0:04:13,798,10.2,28
+09152017_ImmokaleeMapping1_Immokalee,Mission inventory,✔,✖,✔,266,0,,,DJI/Mavic Pro,PP,9/15/2017,,,,,
+09152017_ImmokaleeMapping2_Immokalee,Mission inventory,✔,✖,✔,224,0,,,DJI/Mavic Pro,PP,9/15/2017,,,,,
+09152017_ImmokaleeMapping3_Immokalee,Mission inventory,✔,✖,✔,227,0,,,DJI/Mavic Pro,PP,9/15/2017,,,,,
+09152017_ImmokaleeMapping4_Immokalee,Mission inventory,✔,✖,✔,220,0,,,DJI/Mavic Pro,PP,9/15/2017,,,,,
+09152017_ImmokaleeMapping5_Immokalee,Mission inventory,✔,✖,✔,176,0,,,DJI/Mavic Pro,PP,9/15/2017,,,,,
+09152017_IslesOfCapriTankPumpingStation_Naples,Mission inventory,✔,✔,✖,11,1,,,,FPV,9/15/2017,,,,,
+09152017_IslesOfCapriFireStation90EMS_Naples,Mission inventory,✔,✔,✖,5,1,,,,FPV,9/15/2017,,,,,
+09152017_IslesOfCapriPark_Naples,Mission inventory,✔,✔,✖,5,1,,,,FPV,9/15/2017,,,,,
+09152017_LakeTraffordElementarySchool_Immokalee,Mission inventory,✔,✖,✖,17,0,26.433532063676,-81.460521341646,DJI/Mavic Pro,FPV,9/15/2017,15:40:23,0:08:04,1671,9.7,119
+09152017_ManateeElementarySchool_Naples,Mission inventory,✔,✖,✖,141,0,,,,FPV,9/15/2017,,,,,
+09152017_ManateeTankCoverPumpTank_Naples,Mission inventory,✔,✔,✖,5,1,,,,FPV,9/15/2017,,,,,
+09152017_MasterStation321PumpControl32100_Naples,Mission inventory,✔,✔,✖,12,1,,,,FPV,9/15/2017,,,,,
+09152017_MasterStation316PumpControl31600_Naples,Mission inventory,✔,✔,✖,5,1,,,,FPV,9/15/2017,,,,,
+09152017_MasterStation317PumpControl31700_Naples,Mission inventory,✔,✔,✖,5,1,,,,FPV,9/15/2017,,,,,
+09152017_PelicanBayChlorine_Naples,Mission inventory,✔,✔,✖,1,1,,,,FPV,9/15/2017,,,,,
+09152017_PelicanBayPumpHouse_Naples,Mission inventory,✔,✖,✖,5,0,26.22295585249,-81.807455906937,DJI/Mavic Pro,FPV,9/15/2017,13:03:10,0:14:22,2543,10.1,69
+09152017_PelicanBayPumpStation_Naples,Mission inventory,✔,✖,✖,5,0,,,,FPV,9/15/2017,,,,,
+09152017_PelicanBayReuse1_Naples,Mission inventory,✔,✔,✖,1,1,,,,FPV,9/15/2017,,,,,
+09152017_PelicanBaySmallStorage_Naples,Mission inventory,✔,✔,✖,5,1,,,,FPV,9/15/2017,,,,,
+09152017_PelicanBayUndocumented_Naples,Mission inventory,✔,✔,✖,0,1,,,,FPV,9/15/2017,,,,,
+09152017_PelicanBayServices_Naples,Mission inventory,✔,✔,✖,5,1,26.22295585249,-81.807455906937,DJI/Mavic Pro,FPV,9/15/2017,14:18:02,0:07:42,2054,9.6,85
+09152017_TheBakerMuseum_Naples,Mission inventory,✔,✔,✖,5,1,,,,FPV,9/15/2017,,,,,
+09152017_PineRidgeMiddleSchool_Naples,Mission inventory,✔,✔,✖,17,1,26.210884226304,-81.799490906443,DJI/Mavic Pro,FPV,9/15/2017,15:33:15,0:07:00,2671,9.8,68
+09152017_PremierPlaceAtGlenview_Naples,Mission inventory,✖,✔,✖,0,1,26.211443663383,-81.81173374537,DJI/Mavic Pro,FPV,9/15/2017,13:45:19,0:08:38,2097,9.8,80
+09152017_PumpControl30100_Naples,Mission inventory,✔,✔,✖,5,1,,,,FPV,9/15/2017,,,,,
+09152017_RookeryBayNationalEstuarineResearchReserveFEMA_Naples,Mission inventory,✔,✔,✖,8,1,,,,FPV,9/15/2017,,,,,
+09152017_RookeryBayNationalEstuarineResearchReserveMapping_Naples,Mission inventory,✔,✖,✔,130,0,,,,PP,9/15/2017,,,,,
+09152017_RosemaryCemetary_Naples,Mission inventory,✔,✖,✖,3,0,26.210884226304,-81.799490906443,DJI/Mavic Pro,FPV,9/15/2017,14:40:28,0:03:12,683,9.3,62
+09152017_SeaGateElementarySchool_Naples,Mission inventory,✔,✔,✖,33,1,26.211443663383,-81.81173374537,DJI/Mavic Pro,FPV,9/15/2017,14:00:45,0:06:43,1928,9.4,34
+09152017_SWWaterTreatmentPlant_Naples,Mission inventory,✔,✖,✔,149,0,26.266195871932,-81.787173533537,DJI/Mavic Pro,PP,9/15/2017,11:19:35,0:11:39,5394,9.6,52
+09152017_TheHolocaustMuseum_Naples,Mission inventory,✔,✖,✖,5,0,26.210884226304,-81.799490906443,DJI/Mavic Pro,FPV,9/15/2017,14:58:12,0:05:56,1702,9.5,72
+09152017_TheVillageSchool_Naples,Mission inventory,✔,✔,✖,20,1,26.210884226304,-81.799490906443,DJI/Mavic Pro,FPV,9/15/2017,15:44:34,0:08:41,3462,9.6,117
+09152017_VanderbiltBeach_Naples,Mission inventory,✔,✖,✖,1,0,26.253653278058,-81.821516240943,DJI/Mavic Pro,FPV,9/15/2017,12:08:42,0:07:22,1876,9.3,47
+09152017_VanderbiltBeachParkingGarage_Naples,Mission inventory,✔,✔,✖,11,1,,,,FPV,9/15/2017,,,,,
+09152017_VanderbiltBeachRestrooms_Naples,Mission inventory,✔,✖,✖,5,0,,,,FPV,9/15/2017,,,,,
+09152017_VanderbiltBeachShed_Naples,Mission inventory,✔,✖,✖,5,0,,,,FPV,9/15/2017,,,,,
+09152017_VanderbiltBeachTollBooth_Naples,Mission inventory,✔,✖,✖,3,0,,,,FPV,9/15/2017,,,,,
+09152017_Wastewater_Naples,Mission inventory,✔,✔,✖,5,1,26.219801076162,-81.781740087271,DJI/Mavic Pro,FPV,9/15/2017,16:15:14,0:07:55,1921,10.4,61
+09152017_WastewaterCollections_Naples,Mission inventory,✔,✔,✖,5,1,,,,FPV,9/15/2017,,,,,
+09152017_WastewaterPoleBarn_Naples,Mission inventory,✔,✔,✖,5,1,,,,FPV,9/15/2017,,,,,
+09152017_WaterTreatmentPlant_Naples,Mission inventory,✔,✔,✖,0,1,,,,,9/15/2017,,,,,
+09112017_Citra_MarionCounty,No Mission Video/Images,,,,0,0,29.415503,-82.120442,DJI/Mavic Pro,FPV,9/11/2017,12:58:10,0:06:13,728,8,101
+09112017_SeminoleStreet_PutnamCounty,No Mission Video/Images,,,,0,0,29.753850,-81.534531,DJI/Mavic Pro,FPV,9/11/2017,18:09:43,0:18:26,1509,11.1,35
+09152017_HarborPlace_Goodland,No Mission Video/Images,✖,✖,✖,0,0,25.926133589324,-81.647309488147,DJI/Mavic Pro,FPV,9/12/2017,12:27:48,0:00:53,145,7.6,86
+09122017_MarcoIslandAcademy_MarcoIsland,No Mission Video/Images,✖,✖,✖,0,0,25.933742178601,-81.677486363047,DJI/Mavic Pro,FPV,9/12/2017,13:21:18,0:08:53,1551,9.2,87
+09122017_SeaviewCourt_MarcoIsland,No Mission Video/Images,✖,✖,✖,0,0,25.940805358205,-81.733696165874,DJI/Mavic Pro,FPV,9/12/2017,17:16:50,0:00:55,7,1.8,18
+09122017_MarcoIslandMapping_MarcoIsland,No Mission Video/Images,✖,✖,✖,0,0,25.940805358205,-81.733696165874,DJI/Mavic Pro,FPV,9/12/2017,17:36:42,0:05:33,1929,9.1,79
+09122017_MarcoLutheranChurch_MarcoIsland,No Mission Video/Images,✖,✖,✖,0,0,25.950795827868,-81.730889917132,DJI/Mavic Pro,FPV,9/12/2017,17:48:53,0:04:17,853,9.4,80
+09122017_CitationPoint_Naples,No Mission Video/Images,✖,✖,✖,0,0,26.157532580404,-81.775602012673,DJI/Mavic Pro,FPV,9/12/2017,18:58:19,0:00:47,13,3.2,3
+09132017_FloridianAve_CollierCounty,No Mission Video/Images,,,,0,0,26.095764,-81.736783,DJI/Mavic Pro,FPV,9/13/2017,13:26:16,0:09:15,2845,9.9,84
+09142017_CollierCountySheriffsOfficeDistrict4_Naples,No Mission Video/Images,✖,✖,✖,0,0,26.305477220057,-81.594040109737,DJI/Mavic Pro,FPV,9/14/2017,11:58:48,0:04:58,1381,9.4,60
+09142017_WilsonBoulevardNorth_Naples,No Mission Video/Images,,,,0,0,26.228061,-81.606706,DJI/Mavic Pro,FPV,9/14/2017,15:13:32,0:02:53,672,9.5,26
+09152017_4thStNortheast_CollierCounty,No Mission Video/Images,,,,0,0,26.276703,-81.600933,DJI/Mavic Pro,FPV,9/14/2017,13:57:50,0:01:54,286,8.9,39
+09152017_PineRidgeRoad_Naples6,No Mission Video/Images,,,,0,0,26.210972,-81.799481,DJI/Mavic Pro,FPV,9/15/2017,14:40:28,0:03:12,683,9.3,62
+09152017_PineRidgeRoad_Naples5,No Mission Video/Images,,,,0,0,26.204458,-81.799886,DJI/Mavic Pro,FPV,9/15/2017,14:58:12,0:05:56,1702,9.5,72
+09152017_PineRidgeRoad_Naples4,No Mission Video/Images,,,,0,0,26.212225,-81.789772,DJI/Mavic Pro,FPV,9/15/2017,15:33:15,0:07:00,2671,9.8,68
+09152017_PineRidgeRoad_Naples_3,No Mission Video/Images,,,,0,0,26.215286,-81.789833,DJI/Mavic Pro,FPV,9/15/2017,15:44:34,0:08:41,3462,9.6,117
+09152017_WasteManagement/DeltaRecycling_Naples,No Mission Video/Images,✖,✖,✖,0,0,26.219801076162,-81.781740087271,DJI/Mavic Pro,FPV,9/15/2017,16:44:49,0:02:43,899,9.3,44
+09152017_YMCA_Naples,No Mission Video/Images,✖,✖,✖,0,0,26.212027662428,-81.764561114109,DJI/Mavic Pro,FPV,9/15/2017,17:05:28,0:03:07,1117,9.4,43
+09152017_BarronCollierHighSchool_Naples,No Mission Video/Images,✖,✖,✖,0,0,26.212027662428,-81.764561114109,DJI/Mavic Pro,FPV,9/15/2017,17:17:18,0:04:21,1603,9.6,42
+09152017_NorthCollierFireRescueDistrictStation44_Naples,No Mission Video/Images,✖,✖,✖,0,0,26.249909251606,-81.805914112339,DJI/Mavic Pro,FPV,9/15/2017,12:28:37,0:06:01,1405,9.5,81
+09152017_CoveAtTheMarbellaAssistedLiving_Naples,No Mission Video/Images,✖,✖,✖,0,0,26.238307560511,-81.812676883418,DJI/Mavic Pro,FPV,9/15/2017,12:48:12,0:02:17,412,9.3,74
+09152017_ClamPassBeach_Naples,No Mission Video/Images,✖,✖,✖,0,0,26.219801076162,-81.81173374537,DJI/Mavic Pro,FPV,9/15/2017,13:36:06,0:04:12,850,9.7,32
+09152017_Goodlette_Frank,No Mission Video/Images,,,,0,0,26.243353,-81.787775,DJI/Mavic Pro,FPV,9/15/2017,11:42:56,0:06:38,1325,9.5,44
