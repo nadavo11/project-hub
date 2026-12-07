@@ -862,6 +862,12 @@ const hubRich = (() => {
                 tile.append(d);
             }
             if (item.note) { const note = el('div', 'rich-metric-note'); inlineMd(item.note, note, ctx); tile.append(note); }
+            if (tile.tagName === 'A') {
+                const link = linkFor(item.href);
+                const go = link.kind === 'log' ? item.href.trim().toLowerCase() : '↗';
+                tile.append(el('span', 'rich-metric-go', go, { 'aria-hidden': 'true' }));
+                tile.title = link.kind === 'log' ? `Open ${go} in the Research Log` : `Open ${item.href}`;
+            }
             grid.append(tile);
         }
         body.append(grid);
@@ -903,7 +909,7 @@ const hubRich = (() => {
         const frame = el('div', 'rich-diagram-frame');
         const width = (host?.clientWidth || host?.parentElement?.clientWidth || 640) - 34;
         let graph = null;
-        try { graph = typeof hubDiagram !== 'undefined' ? hubDiagram.mermaid(source, width, { tooltips: true }) : null; } catch { graph = null; }
+        try { graph = typeof hubDiagram !== 'undefined' ? hubDiagram.mermaid(source, width, { tooltips: true, wrapLR: true }) : null; } catch { graph = null; }
         frame.append(graph || el('p', 'rich-notice', 'This diagram type is not supported by the built-in renderer; its source is shown below.'));
         fig.append(frame);
         const details = el('details', 'rich-raw');

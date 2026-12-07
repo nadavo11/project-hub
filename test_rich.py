@@ -496,6 +496,46 @@ class RichBrowserTests(unittest.TestCase):
         for kind, component in SCHEMA["components"].items():
             self.assertEqual(self.page.evaluate("([k, s]) => hubRich.validate(k, s)", [kind, component["example"]]), [])
 
+    def test_chat_flowchart_lr_reads_left_to_right(self):
+        chain = ("flowchart LR\n  a[Load imagery] --> b[Tile into crops] --> c[Extract features] --> d[Match descriptors]"
+                 " --> e[Robust fit] --> f[Score] --> g[Report]")
+        self.open_gallery([("assistant", f"Pipeline:\n\n```mermaid\n{PIPELINE}\n```\n\nChain:\n\n```mermaid\n{chain}\n```")])
+        self.wait_rendered()
+        svgs = self.page.locator("#rich-gallery .rich-diagram svg.log-flow")
+        self.assertEqual(svgs.count(), 2)
+        for index in range(2):
+            geometry = svgs.nth(index).evaluate("""svg => ({frame: svg.parentElement.clientWidth, width: svg.getBoundingClientRect().width,
+                nodes: Object.fromEntries([...svg.querySelectorAll('.log-flow-node')].map(n => [n.dataset.node, n.getBoundingClientRect().toJSON()]))})""")
+            nodes = geometry["nodes"]
+            self.assertLessEqual(geometry["width"], geometry["frame"] + 1)  # folded into rows, no vertical stack, no overflow
+            # Edge labels ("HPatches", "HardMatch") sit in the gaps, never under a node box.
+            overlaps = svgs.nth(index).evaluate("""svg => {
+                const boxes = [...svg.querySelectorAll('.log-flow-node rect, .log-flow-node polygon')].map(n => n.getBoundingClientRect());
+                return [...svg.querySelectorAll('.log-flow-label')].filter(l => { const r = l.getBoundingClientRect();
+                    return boxes.some(b => r.left < b.right - 1 && r.right > b.left + 1 && r.top < b.bottom - 1 && r.bottom > b.top + 1); })
+                    .map(l => l.textContent); }""")
+            self.assertEqual(overlaps, [])
+            first, second = (nodes["pair"], nodes["matcher"]) if index == 0 else (nodes["a"], nodes["b"])
+            self.assertAlmostEqual(first["top"], second["top"], delta=1)
+            self.assertGreater(second["left"], first["right"])
+            if index == 1:
+                tops = sorted({round(n["top"]) for n in nodes.values()})
+                self.assertEqual(len(tops), 2)  # two left-to-right rows
+                for k, n in zip("abcdef", "bcdefg"):  # reading order: left to right within a row, then the next row
+                    same = abs(nodes[k]["top"] - nodes[n]["top"]) < 1
+                    self.assertTrue(nodes[k]["right"] < nodes[n]["left"] if same else nodes[k]["bottom"] < nodes[n]["top"], (k, n))
+        # Diagrams outside chat (no wrapLR hook) keep the original geometry exactly.
+        log = self.page.evaluate("""s => [760, 1300].map(w => [...hubDiagram.mermaid(s, w, {}).querySelectorAll('.log-flow-node')]
+            .map(n => n.dataset.node + '@' + n.getAttribute('transform')).join(' '))""", PIPELINE)
+        self.assertEqual(log, [
+            "pair@translate(127.80000000000001,0) matcher@translate(95.4,65) matches@translate(120.60000000000001,130) "
+            "fit@translate(130.8,195) H@translate(0,274) F@translate(198,274) score@translate(106.2,354)",
+            "pair@translate(0,39.5) matcher@translate(190,39.5) matches@translate(444.8,39.5) fit@translate(649.2,32.5) "
+            "H@translate(833.2,0) F@translate(833.2,64) score@translate(1080.8,39.5)"])
+        if target := os.environ.get("HUB_RICH_SHOTS"):
+            svgs.first.scroll_into_view_if_needed()
+            self.page.screenshot(path=f"{target}/gallery-14-mermaid-lr.png")
+
     def test_log_tab_still_renders_diagrams(self):
         entry = self.server.log.create({"title": "Matcher baseline", "kind": "result", "actor": "seed",
                                         "diagrams": [{"title": "Evaluation pipeline", "source": PIPELINE}],

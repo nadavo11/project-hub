@@ -148,9 +148,12 @@ details.agent-event > summary::-webkit-details-marker { display: none; }
 .msg-text .md a { color: inherit; text-decoration: underline; }
 .chat-lock-hint { background: transparent; border-color: transparent; color: var(--muted); white-space: nowrap; }
 
-.md .md-table-wrap { overflow-x: auto; margin: 0 0 .6em; }
+.md .md-table-wrap { overflow-x: auto; max-width: 100%; margin: 0 0 .6em; }
 .md .md-table { border-collapse: collapse; font-size: .95em; }
-.md .md-table th, .md .md-table td { border: 1px solid rgba(127,127,127,.4); padding: .3em .6em; }
+/* Cells wrap at word boundaries only (the bubble's overflow-wrap:anywhere would split "Mechanism" per letter); wide tables scroll. */
+.md .md-table th, .md .md-table td { border: 1px solid rgba(127,127,127,.4); padding: .3em .6em; overflow-wrap: normal; word-break: normal; min-width: 4.5em; vertical-align: top; }
+.md .md-table th { white-space: nowrap; }
+.md .md-table td:first-child { min-width: 7em; }
 .md .md-table th { background: rgba(127,127,127,.15); }
 .msg-avatar-img { width: 100%; height: 100%; border-radius: inherit; display: block; }
 
@@ -473,3 +476,59 @@ details[open] > summary > .ic.chev { transform: rotate(90deg); }
 .tl-line.kind-notify .ic { color: var(--accent); }
 .tl-line.kind-notify[data-level="warning"] .ic { color: var(--warning); }
 .tl-line.kind-notify[data-level="error"] .ic { color: var(--danger); }
+
+/* ---- Readable multi-segment turns ------------------------------------------------------------------ */
+.msg-text:has(> .msg-story), .msg-text:has(> .hub-protocol) { white-space: normal; }
+.msg-story[hidden] { display: none; }
+.msg-story { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.msg-story:not(:has(+ .md)):not(:has(+ .hub-protocol)) { margin-bottom: 0; }
+.story-seg .md > :first-child { margin-top: 0; }
+.story-seg .md > :last-child { margin-bottom: 0; }
+.story-steps { margin: 0 -6px; border-radius: 10px; }
+.story-steps > summary { list-style: none; display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 3px 8px; border-radius: 9px; color: var(--muted); font-size: 12.5px; cursor: pointer; transition: background 120ms ease, color 120ms ease; }
+.story-steps > summary::-webkit-details-marker { display: none; }
+.story-steps > summary:hover { background: var(--hover); color: var(--text); }
+.story-steps > summary .tl-text { color: inherit; }
+.story-steps[open] { background: rgb(0 0 0 / 12%); }
+.story-steps-body { padding: 2px 6px 6px 10px; white-space: normal; }
+.agent-message.is-partial .msg-author { color: var(--muted); }
+
+/* ---- Hub protocol chips ------------------------------------------------------------------------------ */
+.hub-protocol { margin-top: 8px; font-size: 11.5px; }
+.hub-protocol > summary { list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; cursor: pointer; color: var(--muted); }
+.hub-protocol > summary::-webkit-details-marker { display: none; }
+.proto-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: rgb(0 0 0 / 14%); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agent-panel .proto-chip .ic { width: 11px; height: 11px; }
+.proto-chip.is-done { color: var(--success); border-color: color-mix(in srgb, var(--success) 35%, transparent); }
+.proto-chip.is-needs-input { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 40%, transparent); }
+.proto-more { display: inline-flex; align-items: center; gap: 3px; margin-left: 2px; opacity: .65; }
+.hub-protocol > summary:hover .proto-more { opacity: 1; }
+.agent-panel .proto-more .ic.chev { width: 10px; height: 10px; }
+.proto-raw { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: rgb(0 0 0 / 25%); color: var(--muted); font: 11.5px/1.45 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
+
+/* ---- Hub wake-up messages ------------------------------------------------------------------------------ */
+.agent-message .msg-avatar.is-hub { background: linear-gradient(145deg, #5fb3c9, #7c8cff); color: #fff; transform: rotate(4deg); }
+.agent-panel .msg-avatar.is-hub .ic { width: 26px; height: 26px; }
+.agent-message.is-hub .msg-author { color: #7fc8db; display: inline-flex; align-items: center; gap: 6px; }
+.msg-hub-tag { padding: 1px 7px; border-radius: 999px; border: 1px solid currentColor; font-size: 10.5px; font-weight: 600; opacity: .8; }
+.agent-message.user.is-hub .msg-text { background: var(--subtle); border-style: dashed; border-color: color-mix(in srgb, #7fc8db 45%, transparent); }
+.hub-instructions { margin-top: 6px; font-size: 12px; color: var(--muted); white-space: normal; }
+.hub-instructions > summary { list-style: none; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.hub-instructions > summary::-webkit-details-marker { display: none; }
+.hub-instructions-body { margin-top: 4px; white-space: pre-wrap; }
+
+/* ---- Session notes (per-host startup chatter) ---------------------------------------------------------- */
+.session-notes > summary { list-style: none; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 26px; padding: 3px 8px; border-radius: 9px; color: var(--muted); font-size: 11.5px; cursor: pointer; opacity: .8; }
+.session-notes > summary::-webkit-details-marker { display: none; }
+.session-notes > summary:hover, .session-notes[open] > summary { opacity: 1; background: var(--hover); }
+.agent-panel .session-notes > summary > .ic:first-child { width: 12px; height: 12px; }
+.session-notes .tl-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- Approval details ---------------------------------------------------------------------------------- */
+.approval-command { margin: 0; padding: 9px 11px; border-radius: 10px; background: rgb(0 0 0 / 30%); font: 12.5px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
+.approval-paths { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; font-size: 12px; }
+.approval-label { color: var(--muted); font-weight: 600; }
+.approval-paths code { max-width: 100%; padding: 2px 7px; border-radius: 6px; background: rgb(0 0 0 / 22%); font: 12px ui-monospace, monospace; overflow-wrap: anywhere; direction: ltr; }
+.approval-diffsum { color: var(--muted); font-size: 12px; }
+.approval-diffsum .tl-delta { margin-left: 0; }
+.sub-result.is-receipt .sub-result-text { color: var(--muted); font-size: 12px; }

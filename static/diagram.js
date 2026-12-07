@@ -48,12 +48,13 @@ const hubDiagram = (() => {
                 row.forEach((id, i) => pos.set(id, i));
             }
         }
-        const coords = new Map();
+        const coords = new Map(), starts = [], depths = [];
         let along = 0, span = 0;
         const extents = layers.map(row => row.reduce((sum, id) => sum + (vertical ? sizeOf(id).w : sizeOf(id).h) + (vertical ? gapX / 2 : gapY), 0));
         const widest = Math.max(0, ...extents);
         layers.forEach((row, k) => {
             const depthSize = Math.max(...row.map(id => (vertical ? sizeOf(id).h : sizeOf(id).w)));
+            starts[k] = along; depths[k] = depthSize;
             let cross = (widest - extents[k]) / 2;
             for (const id of row) {
                 const s = sizeOf(id);
@@ -65,7 +66,45 @@ const hubDiagram = (() => {
         });
         const width = vertical ? widest : along - gapX;
         const height = vertical ? along - gapY * 2 : widest;
-        return { coords, width: Math.max(width, 1), height: Math.max(height, 1) };
+        return { coords, width: Math.max(width, 1), height: Math.max(height, 1), layers, starts, depths };
+    }
+    // Left-to-right layout folded into rows that fit `limit` (reading order stays left to right, top to bottom).
+    function wrapRows(layout, sizeOf, limit, gapY, rowGap) {
+        const { layers, starts, depths } = layout, groups = [];
+        if (layers.some((row, k) => !row || depths[k] > limit)) return null;
+        let current = null;
+        layers.forEach((row, k) => {
+            if (!current || starts[k] + depths[k] - current.start > limit) { current = { start: starts[k], layers: [] }; groups.push(current); }
+            current.layers.push(k);
+        });
+        if (groups.length < 2) return null;
+        const coords = new Map(), rowOf = new Map();
+        const extent = k => layers[k].reduce((sum, id) => sum + sizeOf(id).h + gapY, 0) - gapY;
+        let top = 0, width = 0;
+        groups.forEach((group, r) => {
+            const tall = Math.max(...group.layers.map(extent));
+            for (const k of group.layers) {
+                let y = top + (tall - extent(k)) / 2;
+                for (const id of layers[k]) {
+                    const c = layout.coords.get(id);
+                    coords.set(id, { ...c, x: c.x - group.start, y });
+                    rowOf.set(id, r);
+                    y += c.h + gapY;
+                }
+            }
+            const last = group.layers.at(-1);
+            width = Math.max(width, starts[last] + depths[last] - group.start);
+            Object.assign(group, { top, bottom: top + tall });
+            top += tall + rowGap;
+        });
+        return { coords, width, height: top - rowGap, rows: { rowOf, groups, gap: rowGap } };
+    }
+    // An edge that continues on a later row drops into the gap, runs back left, then drops onto its target.
+    function rowEdge(a, b, mid) {
+        const x1 = a.x + a.w / 2, y1 = a.y + a.h, x2 = b.x + b.w / 2, y2 = b.y;
+        const r = Math.max(0, Math.min(8, Math.abs(x1 - x2) / 2, (mid - y1) / 2, (y2 - mid) / 2));
+        const dir = x2 < x1 ? -1 : 1;
+        return `M${x1},${y1} V${mid - r} Q${x1},${mid} ${x1 + dir * r},${mid} H${x2 - dir * r} Q${x2},${mid} ${x2},${mid + r} V${y2}`;
     }
     function edgePath(a, b, vertical) {
         if (vertical) {
@@ -194,8 +233,13 @@ const hubDiagram = (() => {
             sizes.set(n.id, { w: n.shape === 'diamond' ? w + 30 : w, h: 18 + n.lines.length * 15 + (n.shape === 'diamond' ? 14 : 0) });
         }
         const ids = [...parsed.nodes.keys()];
-        let { coords, width, height } = layered(ids, parsed.edges, id => sizes.get(id), { gapX: 56, gapY: 16, vertical });
-        if (!vertical && fitWidth > 200 && width + 24 > fitWidth) {
+        const layout = layered(ids, parsed.edges, id => sizes.get(id), { gapX: 56, gapY: 16, vertical });
+        let { coords, width, height } = layout, rows = null;
+        // hooks.wrapLR (chat): fold a too-wide left-to-right chart into rows instead of turning it vertical.
+        const wrapped = !vertical && hooks?.wrapLR && parsed.dir === 'LR' && fitWidth > 200 && width + 24 > fitWidth
+            ? wrapRows(layout, id => sizes.get(id), fitWidth - 24, 16, 40) : null;
+        if (wrapped) ({ coords, width, height, rows } = wrapped);
+        else if (!vertical && fitWidth > 200 && width + 24 > fitWidth) {
             // A left-to-right chart wider than the report reads better stacked than scrolled.
             const stacked = layered(ids, parsed.edges, id => sizes.get(id), { gapX: 56, gapY: 16, vertical: true });
             if (stacked.width < width) { ({ coords, width, height } = stacked); vertical = true; parsed.dir = parsed.dir === 'RL' ? 'BT' : 'TB'; }
@@ -207,15 +251,23 @@ const hubDiagram = (() => {
         graph.style.minWidth = `${Math.round(width + pad * 2)}px`;
         graph.setAttribute('role', hooks?.blocks?.size ? 'group' : 'img');
         graph.append(arrowDefs(marker));
+        const labels = [];
         for (const edge of parsed.edges) {
             const a = coords.get(edge.from), b = coords.get(edge.to);
             if (!a || !b || edge.from === edge.to) continue;
             const flip = (parsed.dir === 'RL' || parsed.dir === 'BT');
-            graph.append(svg('path', { d: flip ? edgePath(b, a, vertical) : edgePath(a, b, vertical), class: `log-flow-edge ${edge.style}`, [flip ? 'marker-start' : 'marker-end']: `url(#${marker})` }));
+            const fromRow = rows?.rowOf.get(edge.from), toRow = rows?.rowOf.get(edge.to);
+            const mid = rows && toRow > fromRow ? rows.groups[toRow].top - rows.gap / 2 : null;
+            const d = mid !== null ? rowEdge(a, b, mid) : rows && toRow < fromRow ? edgePath(a, b, true) : flip ? edgePath(b, a, vertical) : edgePath(a, b, vertical);
+            graph.append(svg('path', { d, class: `log-flow-edge ${edge.style}`, [flip ? 'marker-start' : 'marker-end']: `url(#${marker})` }));
             if (edge.label) {
-                const x = (a.x + a.w / 2 + b.x + b.w / 2) / 2, y = (a.y + a.h / 2 + b.y + b.h / 2) / 2;
-                const t = svg('text', { class: 'log-flow-label', x: String(x), y: String(y - 4), 'text-anchor': 'middle' }, edge.label.slice(0, 40));
-                graph.append(t);
+                // Centre the label in the gap between the two boxes (not between their centres, which can fall inside a
+                // wide box) and draw it after the nodes so neither nodes nor edges hide it.
+                let x = (a.x + a.w / 2 + b.x + b.w / 2) / 2, y = mid !== null ? mid + 4 : (a.y + a.h / 2 + b.y + b.h / 2) / 2;
+                const [lo, hi] = a.x <= b.x ? [a, b] : [b, a], [up, down] = a.y <= b.y ? [a, b] : [b, a];
+                if (mid === null && !vertical && hi.x > lo.x + lo.w) x = (lo.x + lo.w + hi.x) / 2;
+                if (mid === null && vertical && down.y > up.y + up.h) y = (up.y + up.h + down.y) / 2 + 4;
+                labels.push(svg('text', { class: 'log-flow-label', x: String(x), y: String(y - 4), 'text-anchor': 'middle' }, edge.label.slice(0, 40)));
             }
         }
         for (const n of parsed.nodes.values()) {
@@ -237,6 +289,7 @@ const hubDiagram = (() => {
             if (n.intervene) g.append(svg('text', { class: 'log-flow-flag', x: String(c.w - 4), y: '-3', 'text-anchor': 'end' }, n.flag || '⚑ intervene'));
             graph.append(g);
         }
+        graph.append(...labels);
         const holder = el('div', 'log-flow-holder');
         holder.append(graph);
         if ([...parsed.nodes.values()].some(n => n.intervene)) holder.append(el('p', 'log-flow-legend', '⚑ marks an intervention point: a stage where the method can be tweaked or broken.'));

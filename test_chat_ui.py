@@ -173,9 +173,10 @@ class AgentChatBrowserTests(unittest.TestCase):
             "output": "Wake-up armed: watch #1"}, ago=36, took=0.6)
         self.tool(job, "t8", "completed", {"title": "Map matcher call sites", "kind": "other", "input": {
             "agent_type": "explore", "description": "Map call sites", "prompt": "Find every caller of Matcher.forward."},
-            "output": "Found **4** call sites: eval.py:40, train.py:88, bench.py:9, demo.py:3."}, ago=34, took=21.5)
+            "output": "Agent started in background with agent_id: agent-a."}, ago=34, took=21.5)
         store.record(job, "subagent", "agent-a", text="explore", status="completed", agent="agent-a", parent="t8", data={
             "name": "explore", "description": "Map every call site of Matcher.forward",
+            "result": "Found **4** call sites: eval.py:40, train.py:88, bench.py:9, demo.py:3.",
             "started": time.time() - 34, "ended": time.time() - 12.5, "duration": 21.5})
         self.tool(job, "s1", "completed", {"title": "Searching for Matcher(", "kind": "search",
                                            "input": {"pattern": "Matcher("}, "output": "4 matches"},
@@ -252,6 +253,7 @@ class AgentChatBrowserTests(unittest.TestCase):
         self.wait_until(lambda: "returned to the main agent" in explore.inner_text().lower())
         self.assertIn("1 search, read 1 file", explore.inner_text())
         self.assertIn("Found 4 call sites", explore.locator(".sub-result").inner_text())
+        self.assertNotIn("Agent started in background", explore.locator(".sub-result").inner_text())
         running = page.locator(".subagent-card.status-running")
         self.assertIn("Main agent waiting", running.inner_text())
         running.locator("summary").first.click()
@@ -390,7 +392,7 @@ class AgentChatBrowserTests(unittest.TestCase):
         panel = page.locator(".agent-watches")
         panel.wait_for()
         self.assertIn("check the fp16 benchmark", panel.inner_text())
-        self.assertRegex(panel.locator(".agent-watch-time").inner_text(), r"\d")
+        self.assertRegex(panel.locator(".agent-watch-time").inner_text(), r"^fires in \d")
         self.store.notify(tid, "Benchmark finished", "AUC@10 0.934 on 500 pairs", "success")
         toast = page.locator("#workspaceToast")
         self.wait_until(lambda: "Benchmark finished" in toast.inner_text())
@@ -409,6 +411,160 @@ class AgentChatBrowserTests(unittest.TestCase):
         jobs = self.store.thread(tid)["jobs"]
         self.assertEqual(jobs[-1]["status"], "queued")
         self.assertIn(next(item for item in jobs if item["id"] == job["id"])["status"], ("cancelling", "cancelled"))
+
+    def story_thread(self):
+        """A finished multi-segment turn as the Copilot worker records it, woken by the hub, with startup chatter."""
+        store, gid = self.store, self.general["id"]
+        store.set_enabled(gid, True)
+        tid = store.create_thread(gid, {"title": "Matcher ablation"})["id"]
+        store.set_snapshot(tid, context={"used": 41000, "size": 136000, "at": time.time()})
+        store.submit(tid, {"text": "Check the metrics and summarise.", "nonce": "s0"})
+        job = store.claim()
+        store.event(job, "status", "Matched to Copilot session 19d0da7e-d18a-4fc9-8ca7-b0f16411f3dc")
+        store.event(job, "status", "Copilot agent host started (ACP, PID 732233). Full user permissions per the thread's "
+                                   "permission policy; actions are reported below.")
+        store.record(job, "permission", "extension-launch-c365", status="rejected",
+                     text='Launch extension "user:copilot-cli-telegram-bridge"? This extension will run arbitrary code.',
+                     data={"title": "Launch extension", "decision": "reject_once", "by": "policy"})
+        store.event(job, "session.warning", "Warning: Connected Connectors could not be loaded; existing local and "
+                                            "self-hosted MCP servers remain available.")
+        store.event(job, "status", "Hub MCP tools are blocked by the organization's Copilot policy (1 MCP server was "
+                                   "blocked by policy: 'projecthub').")
+        store.record(job, "status", "session-note:ext1", status="session-note",
+                     text="Copilot extension telegram-bridge was not started in hub threads (HUB_ACP_EXTENSIONS=deny)",
+                     data={"category": "session-note", "source": "extension", "level": "info"})
+        self.tool(job, "a1", "completed", {"title": "Viewing metrics.csv", "kind": "read",
+                                           "input": {"path": "/work/metrics.csv"}, "output": "epoch,loss"}, took=0.2)
+        store.event(job, "assistant", "First segment: the **loss plateaus** at epoch 5 in `metrics.csv`.")
+        self.tool(job, "a2", "completed", {"title": "Viewing eval.csv", "kind": "read",
+                                           "input": {"path": "/work/eval.csv"}, "output": "auc"}, took=0.1)
+        self.tool(job, "a3", "completed", {"title": "Run", "kind": "execute",
+                                           "input": {"command": "python summarise.py"}, "output": "ok"}, took=1.1)
+        store.event(job, "assistant", "Second segment: AUC peaks at 0.66 on the validation split.\n\n"
+                                      "| Mechanism | AUC | Notes |\n|---|---|---|\n| Ratio | 0.66 | " + "wide notes " * 30 + "|\n\n"
+                                      "```metrics\n" + json.dumps({"items": [{"label": "Validation AUC", "value": 0.66,
+                                                                             "note": "best", "href": "log#1"}]}) + "\n```\n")
+        final = ("Final answer: keep the top-k matcher.\n\n```log-json\n" + json.dumps({"title": "Top-k matcher ablation"})
+                 + "\n```\n\nLOG: none (engineering only)\nTASK_STATUS: DONE")
+        store.event(job, "assistant", final)
+        store.event(job, "status", "Completed.")
+        store.finish(job, "done", response=final)
+        with store.transaction() as db:
+            db.execute("INSERT INTO messages(thread,role,text,created,nonce) VALUES(?,'user',?,?,?)",
+                       (tid, "[Hub wake-up] Watch #5 fired: the 2 min timer elapsed.\nYour note when arming it: "
+                             "check the sweep\nInspect the current state and continue. To keep waiting, register a new wait.",
+                        time.time(), "wake-1"))
+        return tid, job
+
+    def test_multi_segment_turn_reads_in_order_with_protocol_chips_and_session_notes(self):
+        tid, job = self.story_thread()
+        self.open_thread(tid)
+        page = self.page
+        reply = page.locator(".agent-message.assistant").last
+        reply.wait_for()
+        story = reply.locator(".msg-story")
+        story.wait_for()
+        # Every text segment is visible in order inside the reply, without expanding anything.
+        text = reply.locator(".msg-text").inner_text()
+        first, second, last = (text.index("First segment"), text.index("Second segment"), text.index("Final answer"))
+        self.assertLess(first, second)
+        self.assertLess(second, last)
+        self.assertTrue(reply.get_by_text("Second segment", exact=False).is_visible())
+        # Table columns never wrap letter by letter, even next to a very wide column.
+        head = reply.locator(".md-table th").first.bounding_box()
+        cell = reply.locator(".md-table td").first.bounding_box()
+        self.assertGreater(head["width"], 60)
+        self.assertGreater(cell["width"], 60)
+        # A linked metric tile is one quiet link: nothing inside is underlined, a chip names the target.
+        tile = reply.locator("a.rich-metric")
+        tile.wait_for()
+        self.assertEqual(tile.get_attribute("href"), "#log/1")
+        self.assertEqual(tile.locator(".rich-metric-go").inner_text(), "log#1")
+        self.assertEqual(tile.evaluate("""a => [a, ...a.querySelectorAll('*')].map(n => getComputedStyle(n).textDecorationLine)
+            .filter(v => v !== 'none')"""), [])
+        steps = story.locator(".story-steps")
+        self.assertEqual(steps.count(), 1)
+        self.assertIn("Read 1 file, ran 1 command", steps.inner_text())
+        self.assertIsNone(steps.get_attribute("open"))
+        steps.locator("summary").click()
+        self.wait_until(lambda: "python summarise.py" in steps.inner_text())
+        # Hub protocol lines become chips; the raw text stays behind a disclosure.
+        self.assertNotIn("TASK_STATUS", text)
+        self.assertNotIn("LOG: none", text)
+        self.assertNotIn("log-json", text)
+        chips = reply.locator(".hub-protocol .proto-chip").all_inner_texts()
+        self.assertEqual(chips, ["Research Log: Top-k matcher ablation", "Research Log: none — engineering only", "Task: done"])
+        self.assertFalse(reply.locator(".proto-raw").is_visible())
+        reply.locator(".hub-protocol > summary").click()
+        self.assertIn("TASK_STATUS: DONE", reply.locator(".proto-raw").inner_text())
+        # Startup chatter collapses into one quiet line.
+        activity = page.locator(".agent-activity").first
+        activity.locator("summary").first.click()
+        notes = activity.locator(".session-notes")
+        self.assertEqual(notes.count(), 1)
+        self.assertRegex(notes.inner_text(), r"Session notes · [67]\b")
+        self.assertIn("hub MCP blocked by policy", notes.inner_text())
+        self.assertIsNone(notes.get_attribute("open"))
+        self.assertFalse(activity.locator(".agent-event", has_text="Connectors").is_visible())
+        self.assertEqual(activity.locator(":scope .agent-events > .agent-event", has_text="Matched to").count(), 0)
+        notes.locator("summary").click()
+        notes.scroll_into_view_if_needed()
+        self.shot("12-session-notes")
+        notes.locator("summary").click()
+        # Hub wake-ups are labelled as the hub, not the operator.
+        wake = page.locator(".agent-message.is-hub")
+        self.assertEqual(wake.locator(".msg-author").inner_text().split("\n")[0].strip()[:3], "Hub")
+        self.assertNotIn("You", wake.locator(".msg-author").inner_text())
+        self.assertIn("Watch #5 fired", wake.inner_text())
+        self.assertFalse(wake.get_by_text("To keep waiting", exact=False).is_visible())
+        self.assertEqual(wake.locator(".msg-avatar.is-hub").count(), 1)
+        page.locator(".agent-activity").first.locator("summary").first.click()
+        reply.locator(".hub-protocol > summary").click()
+        wake.scroll_into_view_if_needed()
+        self.shot("10-multi-segment-story")
+
+    def test_context_meter_follows_live_usage(self):
+        tid, job = self.seed()
+        self.open_thread(tid)
+        meter = self.page.locator(".ctx-meter")
+        self.wait_until(lambda: meter.inner_text().strip() == "64k / 200k")
+        self.store.record(job, "usage", "usage", text="91000 / 200000 tokens", data={"used": 91000, "size": 200000})
+        self.wait_until(lambda: meter.inner_text().strip() == "91k / 200k")
+        time.sleep(0.05)
+        self.store.set_snapshot(tid, context={"used": 120500, "size": 200000, "at": time.time()})
+        self.wait_until(lambda: meter.inner_text().strip() == "121k / 200k")
+        self.assertIn("60% used", meter.get_attribute("aria-label"))
+
+    def test_approval_card_names_files_command_and_change(self):
+        tid, job = self.seed()
+        path = "/work/proj/summary.txt"
+        self.store.create_approval(job, "permission", "toolu_create", {
+            "toolCall": {"toolCallId": "toolu_create", "title": "Create file", "kind": "edit", "status": "pending",
+                         "rawInput": {"fileName": path, "diff": f"\ndiff --git a{path} b{path}\ncreate file mode 100644\n"
+                                      f"--- a/dev/null\n+++ b{path}\n@@ -1,0 +1,2 @@\n+e2e summary\n+second line\n"},
+                         "locations": [{"path": path}]},
+            "options": [{"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
+                        {"optionId": "reject_once", "name": "Deny", "kind": "reject_once"}]})
+        self.store.create_approval(job, "permission", "toolu_exec", {
+            "toolCall": {"toolCallId": "toolu_exec", "title": "python bench.py --pairs 500", "kind": "execute",
+                         "status": "pending", "rawInput": {"command": "python bench.py --pairs 500", "commands": ["python"]}},
+            "options": [{"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"}]})
+        self.open_thread(tid)
+        page = self.page
+        cards = page.locator(".approval-card.type-permission")
+        self.wait_until(lambda: cards.count() == 2)
+        create = cards.nth(0)
+        # The call has not run yet, so the card asks in the imperative.
+        self.assertIn("Create summary.txt", create.locator(".approval-subject").inner_text())
+        self.assertIn("Run python bench.py", cards.nth(1).locator(".approval-subject").inner_text())
+        self.assertIn(path, create.locator(".approval-paths").inner_text())
+        self.assertIn("+2 −0", create.locator(".approval-diffsum").inner_text())
+        self.assertEqual(create.locator(".diff-line.is-add").count(), 2)
+        command = cards.nth(1)
+        self.assertEqual(command.locator(".approval-command").inner_text(), "python bench.py --pairs 500")
+        self.assertEqual(command.locator(".approval-desc").count(), 0)
+        create.scroll_into_view_if_needed()
+        self.shot("11-approval-details")
 
     def test_load_older_pages_from_first_fetch_and_does_not_replay_notifications(self):
         store, gid = self.store, self.general["id"]

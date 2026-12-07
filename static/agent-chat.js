@@ -130,9 +130,25 @@ const hubChatKit = (() => {
     };
     const isSpawnInput = input => !!pick(input, 'agent_type', 'subagent_type', 'agentType', 'subagentType');
 
+    // Rebuilds old/new text from a unified diff (Copilot sends edit approvals this way); hunks are separated by an ellipsis line.
+    function fromUnified(path, diff) {
+        const before = [], after = [];
+        let hunks = 0, inHunk = false;
+        for (const line of String(diff).split('\n')) {
+            if (line.startsWith('@@')) { if (hunks++) { before.push('⋯'); after.push('⋯'); } inHunk = true; continue; }
+            if (!inHunk || line.startsWith('\\')) continue;
+            if (line.startsWith('+')) after.push(line.slice(1));
+            else if (line.startsWith('-')) before.push(line.slice(1));
+            else if (line.startsWith(' ')) { before.push(line.slice(1)); after.push(line.slice(1)); }
+        }
+        if (!hunks) return [];
+        while (before.length && before.at(-1) === '' && after.at(-1) === '') { before.pop(); after.pop(); }
+        return [{ path, old: before.join('\n'), new: after.join('\n') }];
+    }
     function diffsFromInput(input) {
-        const path = pick(input, 'path', 'file_path', 'filePath', 'file');
+        const path = pick(input, 'path', 'file_path', 'filePath', 'file', 'fileName');
         if (!input || !path) return [];
+        if (typeof input.diff === 'string' && input.diff.includes('@@')) return fromUnified(path, input.diff);
         if (typeof input.old_str === 'string' || typeof input.new_str === 'string') return [{ path, old: input.old_str || '', new: input.new_str || '' }];
         if (typeof input.old_string === 'string' || typeof input.new_string === 'string') return [{ path, old: input.old_string || '', new: input.new_string || '' }];
         if (typeof input.file_text === 'string') return [{ path, old: '', new: input.file_text }];
@@ -343,12 +359,22 @@ const hubChatKit = (() => {
             default: return [verb('Used hub tool', 'Using hub tool'), call.name, ''];
         }
     }
+    // Approval cards ask before the call runs, so they read as an imperative ("Create summary.txt", "Run …").
+    const IMPERATIVE = { Ran: 'Run', Created: 'Create', Edited: 'Edit', Deleted: 'Delete', Moved: 'Move', Fetched: 'Fetch', Searched: 'Search',
+        Listed: 'List', Built: 'Build', Cancelled: 'Cancel', Checked: 'Check', Delegated: 'Delegate', Notified: 'Notify', Scheduled: 'Schedule',
+        Started: 'Start', Stopped: 'Stop', Used: 'Use', Validated: 'Validate', Thought: 'Think' };
     function toolSummary(tool) {
+        if (tool.status !== 'approval') return describeTool(tool);
+        const parts = describeTool({ ...tool, status: 'completed' });
+        parts[0] = String(parts[0]).replace(/^[A-Z][a-z]+/, word => IMPERATIVE[word] || word);
+        return parts;
+    }
+    function describeTool(tool) {
         const live = tool.status === 'in_progress' || tool.status === 'pending';
         const input = tool.input && typeof tool.input === 'object' ? tool.input : {};
         const hub = hubCall(tool);
         if (hub) return hubSummary(hub, live);
-        const path = pick(input, 'path', 'file_path', 'filePath', 'file', 'notebook_path') || tool.locations?.[0]?.path || '';
+        const path = pick(input, 'path', 'file_path', 'filePath', 'file', 'fileName', 'notebook_path') || tool.locations?.[0]?.path || '';
         const verb = (done, doing) => live ? doing : done;
         switch (tool.kind) {
             case 'execute': {
@@ -484,8 +510,64 @@ const hubChatKit = (() => {
         return { form, value, fields };
     }
 
+    // Hub reply protocol (LOG:/TASK_STATUS: lines, log-json/hub-watch/spawn-json/issue-json fences) is for the hub,
+    // not the reader: split it out of the display text and describe it as chips. The stored text is never changed.
+    const PROTOCOL_FENCES = new Set(['log-json', 'hub-watch', 'spawn-json', 'issue-json']);
+    const TASK_LABELS = { DONE: 'done', NEEDS_INPUT: 'needs input', IN_PROGRESS: 'in progress' };
+    function protocolChip(lang, body) {
+        const data = parse(body, null);
+        const count = (list, one, many) => Array.isArray(list) ? `${list.length} ${list.length === 1 ? one : many}` : '';
+        if (lang === 'log-json') {
+            const entries = Array.isArray(data) ? data : Array.isArray(data?.entries) ? data.entries : data ? [data] : [];
+            const title = entries.length === 1 && entries[0] && typeof entries[0] === 'object' ? String(entries[0].title || '') : '';
+            return { kind: 'log', label: data ? `Research Log: ${title ? oneLine(title, 60) : count(entries, 'entry', 'entries')}` : 'Research Log: entry (unreadable)' };
+        }
+        if (lang === 'hub-watch') return { kind: 'watch', label: `Hub wait${data ? `: ${count(data.watches, 'watch', 'watches') || 'armed'}` : ''}` };
+        if (lang === 'spawn-json') return { kind: 'spawn', label: `Spawn${data ? `: ${count(data.workers || data.threads || data.agents, 'worker', 'workers') || 'workers'}` : ''}` };
+        return { kind: 'issue', label: `Issue${data?.title ? `: ${oneLine(String(data.title), 60)}` : ''}` };
+    }
+    function splitProtocol(text, streaming = false) {
+        const source = String(text ?? '');
+        if (!/LOG:|TASK_STATUS:|```(?:log-json|hub-watch|spawn-json|issue-json)/i.test(source)) return { body: source, chips: [], raw: [] };
+        const lines = source.split('\n'), kept = [], chips = [], raw = [];
+        let fence = null;
+        for (let index = 0; index < lines.length; index++) {
+            const line = lines[index];
+            const open = /^\s*(`{3,}|~{3,})\s*([\w-]*)/.exec(line);
+            if (fence) {
+                kept.push(line);
+                if (open && open[1][0] === fence[0] && open[1].length >= fence.length && !open[2]) fence = null;
+                continue;
+            }
+            if (open && PROTOCOL_FENCES.has(open[2].toLowerCase())) {
+                const block = [line];
+                let closed = false;
+                for (index++; index < lines.length; index++) {
+                    block.push(lines[index]);
+                    if (new RegExp(`^\\s*${open[1][0] === '`' ? '`' : '~'}{${open[1].length},}\\s*$`).test(lines[index])) { closed = true; break; }
+                }
+                if (!closed && !streaming) { kept.push(...block); continue; }
+                raw.push(block.join('\n'));
+                if (closed) chips.push(protocolChip(open[2].toLowerCase(), block.slice(1, -1).join('\n')));
+                continue;
+            }
+            if (open) { fence = open[1]; kept.push(line); continue; }
+            const log = /^\s*LOG:\s*(none\b.*)$/i.exec(line);
+            const status = /^\s*TASK_STATUS:\s*(DONE|NEEDS_INPUT|IN_PROGRESS)\s*$/.exec(line);
+            if (log) {
+                const reason = /^none\s*[-—:(]?\s*(.*?)\)?\s*$/i.exec(log[1])?.[1] || '';
+                chips.push({ kind: 'log', label: `Research Log: none${reason ? ` — ${oneLine(reason, 60)}` : ''}` });
+                raw.push(line.trim());
+            } else if (status) {
+                chips.push({ kind: `task is-${status[1].toLowerCase().replace('_', '-')}`, label: `Task: ${TASK_LABELS[status[1]]}` });
+                raw.push(line.trim());
+            } else kept.push(line);
+        }
+        if (!raw.length) return { body: source, chips: [], raw: [] };
+        return { body: kept.join('\n').replace(/\s+$/, ''), chips, raw };
+    }
     return { icon, el, parse, duration, tokens, clock, basename, oneLine, guessKind, fromStructured, fromLegacy, elapsed, lineDiff, diffStats,
-        renderDiff, outputView, prettyInput, toolSummary, hubCall, groupSummary, subagentName, subagentTask, schemaForm, pick };
+        renderDiff, outputView, prettyInput, toolSummary, hubCall, groupSummary, subagentName, subagentTask, schemaForm, pick, splitProtocol };
 })();
 
 const hubAgents = (() => {
@@ -934,6 +1016,23 @@ const hubAgents = (() => {
             try { return hubMarkdown.render(text, { thread: selected, streaming }); }
             catch { try { return hubMarkdown.render(text); } catch { return document.createTextNode(text); } }
         }
+        // Agent prose with the hub protocol lifted out into quiet chips (raw text stays one click away).
+        function agentText(text, streaming = false) {
+            const { body, chips, raw } = hubChatKit.splitProtocol(text, streaming);
+            const out = document.createDocumentFragment();
+            if (body.trim() || !raw.length) out.append(md(body, streaming));
+            if (raw.length) out.append(protocolRow(chips, raw));
+            return out;
+        }
+        function protocolRow(chips, raw) {
+            const box = el('details', 'hub-protocol');
+            const summary = el('summary', '', ...chips.map(chip => el('span', `proto-chip kind-${chip.kind}`, icon(chip.kind.startsWith('log') ? 'plan' : chip.kind.startsWith('task') ? 'check' : chip.kind === 'watch' ? 'clock' : 'hub'), chip.label)));
+            summary.title = 'Hub protocol: instructions for the hub in this reply. Click to show the raw text.';
+            summary.setAttribute('aria-label', `Hub protocol: ${chips.map(chip => chip.label).join(', ') || 'pending'}`);
+            summary.append(el('span', 'proto-more', 'Hub protocol', icon('chevron', 'ic chev')));
+            box.append(summary, el('pre', 'proto-raw', raw.join('\n\n')));
+            return box;
+        }
         threadControls.append(state, stop);
         threadControls.hidden = true;
         const queuedNote = node('span', 'agent-queued');
@@ -963,6 +1062,8 @@ const hubAgents = (() => {
             for (const watch of armed) {
                 const countdown = node('span', 'agent-watch-time');
                 countdown.dataset.until = watch.expires;
+                const timer = watch.kind === 'timer';
+                if (timer) countdown.dataset.fires = '1';
                 const cancel = button('Cancel', async () => {
                     cancel.disabled = true;
                     try { await api(`threads/${selected}/watches/${watch.id}/cancel`, 'POST', {}); fail(''); await refresh(true); }
@@ -972,7 +1073,7 @@ const hubAgents = (() => {
                 const row = el('div', 'agent-watch', icon('clock'),
                     el('span', 'agent-watch-main', el('span', 'chip', watch.kind), el('span', 'agent-watch-note', watch.note || `Wait #${watch.id}`)),
                     countdown, cancel);
-                row.title = `Wait #${watch.id} · gives up at ${new Date(watch.expires * 1000).toLocaleString()}`;
+                row.title = `Wait #${watch.id} · ${timer ? 'fires' : 'gives up'} at ${new Date(watch.expires * 1000).toLocaleString()}`;
                 rows.push(row);
             }
             watchPanel.replaceChildren(...rows);
@@ -1261,12 +1362,15 @@ const hubAgents = (() => {
         const ROUTINE = new Set(['read', 'search', 'fetch', 'think', 'other', 'execute']);
         const STATUS_TEXT = { pending: 'Pending', in_progress: 'Running', completed: 'Done', failed: 'Failed', unknown: 'Tool started · no completion recorded' };
         const jobRunning = job => !!job && RUNNING.has(job.status);
+        // Story step chips render their own copies of timeline nodes, so they swap in a separate cache.
+        let cacheScope = nodeCache;
+        const storyCache = new Map();
         function cached(key, signature, build) {
-            const hit = nodeCache.get(key);
+            const hit = cacheScope.get(key);
             if (hit && hit.signature === signature) return hit.node;
             const fresh = build();
             if (hit?.node?.isConnected && hit.node.tagName === 'DETAILS' && fresh.tagName === 'DETAILS' && openState.get(key)) fresh.open = true;
-            nodeCache.set(key, { signature, node: fresh });
+            cacheScope.set(key, { signature, node: fresh });
             return fresh;
         }
         function remember(details, key, onOpen) {
@@ -1294,6 +1398,13 @@ const hubAgents = (() => {
             return icon(kind, kind === 'hub' ? 'ic is-hub' : 'ic');
         }
 
+        const SESSION_STATUS = /^(?:(?:Matched to|Bound to|Resumed|Created|Started) [\w ]*session\b|[\w ]*agent host started\b|Hub MCP tools are blocked\b|Info: |Warning: )/i;
+        function sessionNoise(event) {
+            if (event.kind === 'session.warning' || event.kind === 'session.info') return true;
+            if (event.status === 'session-note' || event.data?.category === 'session-note') return true;
+            if (event.kind === 'permission') return String(event.call_id || '').startsWith('extension-launch');
+            return event.kind === 'status' && SESSION_STATUS.test(String(event.text || ''));
+        }
         function buildJob(jobId, events, job) {
             const running = jobRunning(job);
             const items = [], tools = new Map(), subagents = new Map(), permissions = new Map(), legacy = new Map();
@@ -1301,7 +1412,7 @@ const hubAgents = (() => {
             const subagentFor = id => {
                 let entry = subagents.get(id);
                 if (!entry) {
-                    entry = { key: `sub:${jobId}:${id}`, id, name: '', description: '', status: '', started: 0, ended: 0, duration: null, parent: '', row: Infinity, tools: [], notes: [], thoughts: [], updated: 0 };
+                    entry = { key: `sub:${jobId}:${id}`, id, name: '', description: '', status: '', result: '', started: 0, ended: 0, duration: null, parent: '', row: Infinity, tools: [], notes: [], thoughts: [], updated: 0 };
                     subagents.set(id, entry);
                 }
                 return entry;
@@ -1323,6 +1434,7 @@ const hubAgents = (() => {
                     const entry = subagentFor(event.call_id || event.agent);
                     const data = event.data || {};
                     Object.assign(entry, { name: data.name || entry.name, description: data.description || entry.description, status: event.status || entry.status,
+                        result: typeof data.result === 'string' && data.result.trim() ? data.result : entry.result,
                         started: data.started || entry.started || event.created, ended: data.ended || entry.ended, duration: Number.isFinite(data.duration) ? data.duration : entry.duration,
                         parent: event.parent || entry.parent, updated: Math.max(entry.updated, event.updated || 0) });
                     entry.row = Math.min(entry.row, event.id);
@@ -1333,6 +1445,7 @@ const hubAgents = (() => {
                 } else if (kind === 'assistant') items.push({ type: 'note', row: event.id, event });
                 else if (kind === 'thought') items.push({ type: 'thought', row: event.id, event });
                 else if (kind === 'plan') { if (!plan) items.push({ type: 'plan', row: event.id }); plan = event; }
+                else if (sessionNoise(event)) items.push({ type: 'session', row: event.id, event });
                 else if (kind === 'permission') { permissions.set(event.call_id, event); items.push({ type: 'permission', row: event.id, event }); }
                 else if (kind === 'usage') continue;
                 else if (['question', 'compaction', 'notify'].includes(kind)) items.push({ type: kind, row: event.id, event });
@@ -1349,10 +1462,24 @@ const hubAgents = (() => {
             }
             items.sort((a, b) => a.row - b.row);
             const reply = [...messageStore.values()].find(item => item.job === jobId && item.role === 'assistant')?.text?.trim();
-            const visible = items.filter(item => !(item.type === 'permission' && tools.has(item.event.call_id))
-                && !(item.type === 'note' && reply && item.event.text.trim() === reply));
+            const inReply = item => item.type === 'note' && reply && item.event.text.trim() && reply.includes(item.event.text.trim());
+            const shown = items.filter(item => !(item.type === 'permission' && tools.has(item.event.call_id)) && !inReply(item));
+            // Per-host startup chatter (session binding, extension policy, connector warnings) collapses into one quiet line.
+            const session = shown.filter(item => item.type === 'session');
+            const visible = shown.filter(item => item.type !== 'session');
+            if (session.length) {
+                const at = visible.findIndex(item => item.row > session[0].row);
+                visible.splice(at < 0 ? visible.length : at, 0, { type: 'sessionnotes', row: session[0].row, key: `session:${jobId}`, members: session });
+            }
             for (const tool of tools.values()) if (permissions.has(tool.id) && !tool.permission) tool.permission = { ...permissions.get(tool.id).data, status: permissions.get(tool.id).status };
-            return { items: visible, tools, subagents };
+            // The readable answer: every foreground text segment in order, with the work between them summarised.
+            const story = [];
+            let between = [];
+            for (const item of visible) {
+                if (item.type === 'note') { story.push({ event: item.event, before: between }); between = []; }
+                else if (item.type !== 'sessionnotes' && item.type !== 'event') between.push(item);
+            }
+            return { items: visible, tools, subagents, story, tail: between, steps: visible.filter(item => item.type !== 'sessionnotes').length };
         }
         function groupItems(items, keyPrefix) {
             const out = [];
@@ -1372,7 +1499,7 @@ const hubAgents = (() => {
             return out.flatMap(entry => (entry.type === 'group' && entry.members.length < 2) || (entry.type === 'statusrun' && entry.members.length < 4) ? entry.members : [entry]);
         }
         const toolSig = tool => `${tool.status}|${tool.updated}|${tool.ended}|${tool.output.length}|${tool.permission?.decision || ''}|${(tool.subagents || []).map(subSig).join(',')}`;
-        const subSig = entry => `${entry.status}|${entry.updated}|${entry.tools.map(toolSig).join(';')}|${entry.notes.length}`;
+        const subSig = entry => `${entry.status}|${entry.updated}|${entry.tools.map(toolSig).join(';')}|${entry.notes.length}|${entry.result.length}`;
         function renderItem(item, context) {
             switch (item.type) {
                 case 'tool': return toolCard(item.tool, context);
@@ -1381,7 +1508,7 @@ const hubAgents = (() => {
                 case 'subagent': return subagentCard(item.entry, null, context);
                 case 'note': return cached(`note:${item.event.id}`, `${item.event.updated}|${item.event.status}`, () => {
                     const box = el('div', 'tl-note');
-                    box.append(md(item.event.text, item.event.status === 'streaming'));
+                    box.append(agentText(item.event.text, item.event.status === 'streaming'));
                     return box;
                 });
                 case 'thought': return cached(`thought:${item.event.id}`, String(item.event.updated), () => thoughtNode(item.event));
@@ -1395,6 +1522,16 @@ const hubAgents = (() => {
                     row.dataset.level = level;
                     return row;
                 });
+                case 'sessionnotes': return cached(item.key, item.members.map(member => `${member.event.id}.${member.event.updated}`).join(','), () => {
+                    const box = remember(el('details', 'session-notes'), item.key);
+                    const warn = item.members.some(member => member.event.kind === 'session.warning' || /blocked|rejected|warning/i.test(`${member.event.status} ${member.event.text}`));
+                    box.append(el('summary', 'session-notes-summary', icon(warn ? 'warn' : 'dot', 'ic'), el('span', '', `Session notes · ${item.members.length}`),
+                        el('span', 'tl-meta', hubChatKit.oneLine([...new Set(item.members.map(member => sessionLabel(member.event)))].join(' · '), 140)), icon('chevron', 'ic chev')),
+                    el('div', 'event-run-body', ...item.members.map(member => member.event.kind === 'permission'
+                        ? lineNode('shield', `Permission ${member.event.status || 'requested'}${member.event.data?.by === 'policy' ? ' by policy' : ''}`, member.event.text || '', member.event)
+                        : eventRow(member.event))));
+                    return box;
+                });
                 case 'statusrun': return cached(item.key, `${item.members.length}|${item.members.at(-1).event.id}`, () => {
                     const box = remember(el('details', 'event-run'), item.key);
                     box.append(el('summary', 'event-run-summary', icon('chevron', 'ic chev'), `${item.members.length} status updates`, el('span', 'tl-meta', hubChatKit.oneLine(item.members.at(-1).event.text, 70))),
@@ -1403,6 +1540,16 @@ const hubAgents = (() => {
                 });
                 default: return eventRow(item.event);
             }
+        }
+        function sessionLabel(event) {
+            const text = String(event.text || '');
+            if (event.kind === 'permission') return /extension/i.test(text) ? `extension ${event.status || 'blocked'}` : `permission ${event.status || ''}`;
+            if (/agent host started/i.test(text)) return 'host started';
+            if (/^(Matched|Bound|Resumed|Created|Started)/i.test(text)) return `${text.split(' ')[0].toLowerCase()} session`;
+            if (/Hub MCP tools are blocked/i.test(text)) return 'hub MCP blocked by policy';
+            if (/Connectors could not be loaded/i.test(text)) return 'connectors not loaded';
+            if (event.data?.source === 'extension') return 'extension not started';
+            return hubChatKit.oneLine(text.replace(/^(Info|Warning):\s*/i, ''), 40);
         }
         function eventRow(event) {
             return cached(`ev:${event.id}`, String(event.updated || event.created), () => {
@@ -1535,9 +1682,9 @@ const hubAgents = (() => {
             const runningCount = states.filter(status => ['running', 'in_progress', 'pending'].includes(status)).length;
             const failed = states.filter(status => status === 'failed').length;
             const key = group.key;
-            const hit = nodeCache.get(key);
+            const hit = cacheScope.get(key);
             const box = hit?.node || el('div', 'deleg-group');
-            if (!hit) nodeCache.set(key, { signature: '', node: box });
+            if (!hit) cacheScope.set(key, { signature: '', node: box });
             const head = el('div', 'deleg-head', icon('subagent'), el('span', 'tl-line-title', `Delegated to ${cards.length} subagent${cards.length === 1 ? '' : 's'}`),
                 el('span', 'tl-meta', [runningCount ? `${runningCount} running` : '', failed ? `${failed} failed` : '', !runningCount && !failed ? 'all finished' : ''].filter(Boolean).join(' · ')));
             box.classList.toggle('is-running', runningCount > 0);
@@ -1583,9 +1730,11 @@ const hubAgents = (() => {
                     const nested = { ...context, nested: true, agentName: name };
                     if (steps.length) body.append(el('div', 'sub-steps', ...groupItems(steps, key).map(item => renderItem(item, nested))));
                     else if (isRunning) body.append(el('p', 'tool-empty', 'No activity reported by this subagent yet.'));
-                    const result = spawn?.output;
+                    // The subagent's own final result wins; the spawn tool output is often just a launch receipt.
+                    const result = entry?.result || spawn?.output;
                     if (result) {
-                        const returned = el('div', 'sub-result', el('div', 'tool-section-title', 'Returned to the main agent'));
+                        const receipt = !entry?.result && /^\s*Agent started in background/i.test(result);
+                        const returned = el('div', `sub-result${receipt ? ' is-receipt' : ''}`, el('div', 'tool-section-title', receipt ? 'Launch acknowledgement' : 'Returned to the main agent'));
                         const text = el('div', 'sub-result-text');
                         text.append(md(result));
                         returned.append(text);
@@ -1648,7 +1797,7 @@ const hubAgents = (() => {
                 reconcile(turn.timeline, items.map(item => renderItem(item, { job: jobId, nested: false })));
                 const tools = [...model.tools.values()];
                 const failedCount = tools.filter(tool => tool.status === 'failed').length;
-                const steps = model.items.length + [...model.subagents.values()].reduce((sum, entry) => sum + entry.tools.length, 0);
+                const steps = model.steps + [...model.subagents.values()].reduce((sum, entry) => sum + entry.tools.length, 0);
                 turn.count.textContent = steps ? `${steps} step${steps === 1 ? '' : 's'}` : '';
                 turn.failed.textContent = failedCount ? `${failedCount} failed` : '';
                 turn.activity.classList.toggle('is-working', running);
@@ -1669,11 +1818,78 @@ const hubAgents = (() => {
                 }
                 const wantOpen = running && !turn.userToggled;
                 if (!turn.userToggled && turn.activity.open !== wantOpen) { turn.expected = wantOpen; turn.activity.open = wantOpen; }
-                turn.activity.hidden = !steps && !running;
+                turn.activity.hidden = !model.items.length && !running;
+                turn.story = model.story;
+                turn.tail = model.tail;
             }
             renderApprovals(turn.approvalsBox, pendingFor(jobId));
             renderDraft(turn, job);
             return !turn.activity.hidden || turn.approvalsBox.childElementCount || turn.draft?.isConnected ? turn.wrap : null;
+        }
+        function workSummary(items) {
+            const tools = [], parts = [];
+            let delegated = 0, thoughts = 0;
+            for (const item of items) {
+                if (item.type === 'subagent') delegated++;
+                else if (item.type === 'tool' && item.tool.kind === 'subagent') delegated += item.tool.subagents?.length || 1;
+                else if (item.type === 'tool') tools.push(item.tool);
+                else if (item.type === 'thought') thoughts++;
+            }
+            if (tools.length) parts.push(hubChatKit.groupSummary(tools));
+            if (delegated) parts.push(`delegated to ${delegated} subagent${delegated === 1 ? '' : 's'}`);
+            if (thoughts && !parts.length) parts.push(`thought ${thoughts === 1 ? 'once' : `${thoughts} times`}`);
+            const text = parts.join(', ');
+            return { text: text.charAt(0).toUpperCase() + text.slice(1), tools, kinds: [...new Set(tools.map(tool => hubChatKit.hubCall(tool) ? 'hub' : tool.kind))].slice(0, 3), delegated };
+        }
+        function storySteps(items, key, jobId) {
+            const work = workSummary(items);
+            if (!work.text) return null;
+            const failed = work.tools.filter(tool => tool.status === 'failed').length;
+            const box = el('details', 'story-steps');
+            remember(box, key, () => {
+                if (box.querySelector('.story-steps-body')) return;
+                cacheScope = storyCache;
+                try { box.append(el('div', 'story-steps-body agent-events', ...groupItems(items, key).flatMap(entry => entry.type === 'group' ? entry.members : [entry]).map(item => renderItem(item, { job: jobId, nested: false })))); }
+                finally { cacheScope = nodeCache; }
+            });
+            box.prepend(el('summary', 'story-steps-summary', el('span', 'tl-icon tl-stack', ...(work.kinds.length ? work.kinds : ['subagent']).map(kind => icon(kind))),
+                el('span', 'tl-text', work.text), failed ? el('span', 'tl-badge is-failed', `${failed} failed`) : null, icon('chevron', 'ic chev')));
+            return box;
+        }
+        // Finished turns read like one answer: earlier text segments precede the final reply, work collapsed between them.
+        function paintStory(container, turn, jobId, running) {
+            const story = running ? [] : turn?.story || [];
+            const signature = `${story.map(part => `${part.event.id}.${part.event.updated}.${part.before.length}`).join(',')}|${story.length ? turn.tail.length : 0}`;
+            if (container.dataset.sig === signature) return;
+            container.dataset.sig = signature;
+            const parts = [];
+            story.forEach((part, index) => {
+                if (index) parts.push(storySteps(part.before, `story:${jobId}:${part.event.id}`, jobId));
+                const segment = el('div', 'story-seg');
+                segment.dataset.event = part.event.id;
+                segment.append(agentText(part.event.text));
+                parts.push(segment);
+            });
+            if (story.length && turn.tail.length) parts.push(storySteps(turn.tail, `story:${jobId}:tail`, jobId));
+            container.replaceChildren(...parts.filter(Boolean));
+            container.hidden = !story.length;
+        }
+        // A turn that ended without a reply (stopped, failed) still shows what the agent said.
+        function paintPartial(turn, source, jobId) {
+            const story = source?.story || [];
+            if (!story.length) { turn.partial?.remove(); return; }
+            if (!turn.partial) {
+                const row = node('article', 'agent-message assistant is-partial');
+                const body = node('div', 'msg-body');
+                const bubble = node('div', 'msg-text');
+                body.append(node('div', 'msg-author', `${agentLabel(threadState.thread)} · partial answer`), bubble);
+                row.append(hubAgentIdentity.avatar(threadState.thread.session_id.slice(0, 8)), body);
+                turn.partial = row;
+                turn.partialStory = node('div', 'msg-story');
+                bubble.append(turn.partialStory);
+            }
+            paintStory(turn.partialStory, { story, tail: [] }, jobId, false);
+            if (!turn.partial.isConnected || turn.partial.parentNode !== turn.wrap) turn.wrap.append(turn.partial);
         }
         function renderDraft(turn, job) {
             const replied = [...messageStore.values()].some(item => item.job === turn.job && item.role === 'assistant');
@@ -1701,7 +1917,7 @@ const hubAgents = (() => {
                 const stick = atBottom();
                 const bubble = turn.draft.querySelector('.msg-text');
                 bubble.style.minHeight = `${bubble.offsetHeight}px`;
-                bubble.replaceChildren(md(turn.pendingText, true), el('span', 'draft-caret'));
+                bubble.replaceChildren(agentText(turn.pendingText, true), el('span', 'draft-caret'));
                 bubble.style.minHeight = '';
                 turn.draftText = turn.pendingText;
                 turn.draftAt = Date.now();
@@ -1766,8 +1982,38 @@ const hubAgents = (() => {
                     if (tool.kind === 'edit') tool.diffs = hubChatKit.fromStructured({ job: approval.job, call_id: call.toolCallId, data: { kind: 'edit', input, title: call.title } }).diffs;
                     const head = el('div', 'approval-head', icon('shield'), el('span', 'approval-title', 'Allow this tool call?'), el('span', 'chip', tool.kind), since(approval.created));
                     head.querySelector('.approval-title').id = headId;
-                    card.append(head, el('div', 'approval-subject', icon(tool.kind), summaryText({ ...tool, status: 'completed' })));
-                    if (call.title) card.append(el('p', 'approval-desc', call.title));
+                    const preview = { ...tool, status: 'approval' };
+                    const [verb, subject] = hubChatKit.toolSummary(preview);
+                    card.append(head, el('div', 'approval-subject', icon(tool.kind), summaryText(preview)));
+                    // Say exactly what is being allowed: the files, the full command, or the change.
+                    const fields = input && typeof input === 'object' ? input : {};
+                    const paths = [...new Set([...(Array.isArray(call.locations) ? call.locations.map(location => location?.path) : []),
+                        hubChatKit.pick(fields, 'path', 'file_path', 'filePath', 'file', 'fileName', 'notebook_path'),
+                        ...(Array.isArray(fields.paths) ? fields.paths : [])].filter(path => typeof path === 'string' && path))];
+                    const command = tool.kind === 'execute' ? hubChatKit.pick(fields, 'command', 'cmd', 'script') || (typeof input === 'string' ? input : '') : '';
+                    if (command) {
+                        const block = el('pre', 'approval-command', el('code', '', command));
+                        block.setAttribute('aria-label', 'Command to run');
+                        card.append(block);
+                    }
+                    if (paths.length) {
+                        const list = el('div', 'approval-paths', el('span', 'approval-label', paths.length === 1 ? 'File' : `${paths.length} files`));
+                        for (const path of paths.slice(0, 6)) {
+                            const code = el('code', '', path);
+                            code.title = path;
+                            list.append(code);
+                        }
+                        if (paths.length > 6) list.append(el('span', 'tl-meta', `+${paths.length - 6} more`));
+                        card.append(list);
+                    }
+                    const restates = !call.title || call.title === command || `${verb} ${subject}`.trim() === call.title.trim()
+                        || (/^(create|edit|write|view|read) file$/i.test(call.title.trim()) && (paths.length || tool.diffs.length));
+                    if (!restates) card.append(el('p', 'approval-desc', call.title));
+                    if (tool.diffs.length) {
+                        const stats = hubChatKit.diffStats(tool.diffs);
+                        const created = tool.diffs.every(diff => !diff.old);
+                        card.append(el('div', 'approval-diffsum', `${created ? 'New file' : 'Change'}: `, el('span', 'tl-delta', `+${stats.added} −${stats.removed}`), ` line${stats.added + stats.removed === 1 ? '' : 's'}`));
+                    }
                     for (const diff of tool.diffs) card.append(hubChatKit.renderDiff(diff, { limit: 60 }));
                     const args = hubChatKit.prettyInput(input);
                     if (args) {
@@ -1815,10 +2061,12 @@ const hubAgents = (() => {
         }
 
         // ---- Message rows ----------------------------------------------------------------------------
+        const isHubMessage = item => item.role === 'user' && (item.origin === 'hub' || item.source === 'hub' || item.hub === true || /^\[Hub wake-up\]/.test(String(item.text || '')));
         function messageRow(item, data) {
             let entry = messageRows.get(item.id);
             if (!entry) {
-                const row = node('article', `agent-message ${item.role}`);
+                const hub = isHubMessage(item);
+                const row = node('article', `agent-message ${item.role}${hub ? ' is-hub' : ''}`);
                 const isUser = item.role === 'user';
                 const body = node('div', 'msg-body');
                 const text = node('div', 'msg-text');
@@ -1829,16 +2077,36 @@ const hubAgents = (() => {
                     attachment.append(node('span', 'msg-file-icon', '📎'), node('span', 'msg-file-name', file[1]), node('span', 'msg-file-size', `${Number(file[2]).toLocaleString()} chars`));
                     text.append(attachment);
                 }
-                text.append(md(shown));
-                const author = node('div', 'msg-author', isUser ? 'You' : agentLabel(data.thread));
+                let story = null;
+                if (hub) {
+                    // The wake-up text is addressed to the agent; lead with what happened and fold the instructions away.
+                    const [, lead = shown, rest = ''] = /^\[Hub wake-up\]\s*([\s\S]*?)(\nInspect the current state and continue\.[\s\S]*)?$/.exec(shown) || [];
+                    text.append(md(lead || shown));
+                    if (rest.trim()) {
+                        const more = el('details', 'hub-instructions');
+                        more.append(el('summary', '', 'Instructions sent to the agent', icon('chevron', 'ic chev')), el('div', 'hub-instructions-body', rest.trim()));
+                        text.append(more);
+                    }
+                } else if (isUser) text.append(md(shown));
+                else {
+                    story = node('div', 'msg-story');
+                    story.hidden = true;
+                    text.append(story, agentText(shown));
+                }
+                const author = node('div', 'msg-author', hub ? 'Hub' : isUser ? 'You' : agentLabel(data.thread));
+                if (hub) author.append(el('span', 'msg-hub-tag', 'wake-up'));
                 const pill = node('span', 'msg-queued', 'Queued');
                 pill.hidden = true;
                 pill.title = 'Runs after the current turn finishes';
                 author.append(pill);
                 body.append(author, text);
-                const avatar = isUser ? node('span', 'msg-avatar', '🧑‍🚀') : hubAgentIdentity.avatar(data.thread.session_id.slice(0, 8));
+                let avatar;
+                if (hub) {
+                    avatar = el('span', 'msg-avatar is-hub', icon('clock'));
+                    avatar.title = 'Hub wake-up: a background wait fired and resumed the agent';
+                } else avatar = isUser ? node('span', 'msg-avatar', '🧑‍🚀') : hubAgentIdentity.avatar(data.thread.session_id.slice(0, 8));
                 row.append(avatar, body);
-                entry = { row, pill };
+                entry = { row, pill, story };
                 messageRows.set(item.id, entry);
             }
             return entry;
@@ -1847,7 +2115,7 @@ const hubAgents = (() => {
         function resetThreadState() {
             eventStore = new Map(); messageStore = new Map(); cursor = 0; liveDraft = null; hasOlder = false;
             pendingApprovals = []; seenApprovals = new Set(); seenNotices = new Set(); primed = false; oldestLoaded = null;
-            answered.clear(); nodeCache.clear(); openState.clear();
+            answered.clear(); nodeCache.clear(); storyCache.clear(); openState.clear();
             for (const turn of turns.values()) clearTimeout(turn.draftTimer);
             turns.clear();
         }
@@ -1928,7 +2196,15 @@ const hubAgents = (() => {
                 for (const row of lead) order.push(messageRow(row, data).row);
                 const turn = turnNode(item.job);
                 if (turn) order.push(turn);
-                for (const row of group) if (!lead.includes(row)) order.push(messageRow(row, data).row);
+                const replies = group.filter(row => !lead.includes(row));
+                const reply = replies.find(row => row.role === 'assistant');
+                const turnState = turns.get(item.job);
+                for (const row of replies) {
+                    const entry = messageRow(row, data);
+                    if (entry.story) paintStory(entry.story, row === reply ? turnState : null, item.job, jobRunning(job));
+                    order.push(entry.row);
+                }
+                if (turnState) paintPartial(turnState, !reply && !jobRunning(job) && job ? turnState : null, item.job);
             }
             for (const jobId of new Set([...jobs.keys(), ...eventsByJob.keys()])) {
                 if (placed.has(jobId)) continue;
@@ -2057,7 +2333,8 @@ const hubAgents = (() => {
             for (const span of panel.querySelectorAll('[data-since]')) span.textContent = hubChatKit.duration(Math.max(0, now - Number(span.dataset.since)));
             for (const span of panel.querySelectorAll('[data-until]')) {
                 const left = Number(span.dataset.until) - now;
-                span.textContent = left > 0 ? `gives up in ${hubChatKit.duration(left)}` : 'expiring…';
+                const fires = span.dataset.fires === '1';
+                span.textContent = left > 0 ? `${fires ? 'fires' : 'gives up'} in ${hubChatKit.duration(left)}` : fires ? 'firing…' : 'expiring…';
                 span.classList.toggle('is-soon', left > 0 && left < 120);
             }
         }

@@ -94,6 +94,12 @@ th[aria-sort="ascending"] .rich-sort-icon, th[aria-sort="descending"] .rich-sort
 .rich-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .rich-metric { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 12px 14px; border-radius: 12px; background: rgb(0 0 0 / 16%); border: 1px solid var(--rich-line); color: var(--text); text-decoration: none; }
 a.rich-metric:hover { background: var(--hover); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+/* A linked tile is one quiet link: no underlines (beats chat `.md a`), a corner chip names the target. */
+a.rich-metric, .md a.rich-metric.linked { position: relative; color: var(--text); text-decoration: none; cursor: pointer; transition: background .15s ease, border-color .15s ease; }
+a.rich-metric:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rich-metric-go { position: absolute; top: 8px; right: 10px; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 650; line-height: 18px; color: var(--muted); background: rgb(255 255 255 / 6%); opacity: .75; transition: opacity .15s ease, color .15s ease; }
+a.rich-metric:hover .rich-metric-go, a.rich-metric:focus-visible .rich-metric-go { opacity: 1; color: var(--accent); }
+a.rich-metric .rich-metric-label { padding-right: 44px; }
 .rich-metric-label { color: var(--muted); font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
 .rich-metric-value { display: flex; align-items: baseline; gap: 4px; font-size: 26px; font-weight: 700; letter-spacing: -.02em; line-height: 1.2; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .rich-metric-unit { font-size: 14px; color: var(--muted); font-weight: 600; letter-spacing: 0; }
