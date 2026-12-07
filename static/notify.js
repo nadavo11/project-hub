@@ -6,7 +6,7 @@ const hubNotify = (() => {
     const baseHref = icon ? icon.href : '';
     const COLORS = { done: '#22c55e', waiting: '#f59e0b', error: '#ef4444' };
     const GLYPHS = { done: '✓', waiting: '?', error: '!' };
-    let audio = null, pending = 0, kind = '', flash = null, flashOn = false;
+    let audio = null, pending = 0, kind = '', flash = null, flashOn = false, approvals = 0, toastTimer = 0;
 
     const soundOn = () => localStorage.getItem(KEY) !== 'off';
     function unlock() {
@@ -45,14 +45,16 @@ const hubNotify = (() => {
 
     function render() {
         if (flash) { clearInterval(flash); flash = null; }
-        if (!pending) { document.title = BASE_TITLE; setFavicon(''); return; }
-        setFavicon(kind);
-        const marked = `(${pending}) ${GLYPHS[kind] || '●'} ${BASE_TITLE}`;
+        const total = pending + approvals;
+        const shown = approvals ? 'waiting' : kind;
+        if (!total) { document.title = BASE_TITLE; setFavicon(''); return; }
+        setFavicon(shown);
+        const marked = `(${total}) ${GLYPHS[shown] || '●'} ${BASE_TITLE}`;
         document.title = marked;
         if (document.hidden) {
             flash = setInterval(() => {
                 flashOn = !flashOn;
-                document.title = flashOn ? `🔔 Agent finished · ${BASE_TITLE}` : marked;
+                document.title = flashOn ? `🔔 ${approvals ? 'Agent needs your approval' : 'Agent finished'} · ${BASE_TITLE}` : marked;
             }, 1200);
         }
     }
@@ -73,6 +75,37 @@ const hubNotify = (() => {
         }
     }
 
+    // Pending approvals in the open agent thread; merged into the tab badge until answered.
+    function setApprovals(count) {
+        const next = Math.max(0, Number(count) || 0);
+        if (approvals === next) return;
+        approvals = next; render();
+    }
+
+    // Shared workspace toast; text is set with textContent only.
+    function toast(message, { kind: toastKind = '', action = null, label = 'Open', timeout = 8000 } = {}) {
+        const box = document.getElementById('workspaceToast');
+        if (!box) return;
+        const text = document.createElement('span');
+        text.textContent = message;
+        box.replaceChildren(text);
+        if (toastKind) box.dataset.kind = toastKind; else delete box.dataset.kind;
+        if (action) {
+            const go = document.createElement('button');
+            go.type = 'button'; go.className = 'toast-action'; go.textContent = label;
+            go.addEventListener('click', () => { box.hidden = true; action(); });
+            box.append(go);
+        }
+        const dismiss = document.createElement('button');
+        dismiss.type = 'button'; dismiss.className = 'icon-btn'; dismiss.textContent = '×';
+        dismiss.setAttribute('aria-label', 'Dismiss notification');
+        dismiss.addEventListener('click', () => { box.hidden = true; });
+        box.append(dismiss);
+        box.hidden = false;
+        clearTimeout(toastTimer);
+        if (timeout) toastTimer = setTimeout(() => { if (box.contains(text)) box.hidden = true; }, timeout);
+    }
+
     document.addEventListener('visibilitychange', render);
-    return { announce, setAttention, unlock, setSound: on => localStorage.setItem(KEY, on ? 'on' : 'off'), soundOn };
+    return { announce, setAttention, setApprovals, toast, unlock, setSound: on => localStorage.setItem(KEY, on ? 'on' : 'off'), soundOn };
 })();
