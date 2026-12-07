@@ -121,7 +121,7 @@ Evidence: session artifacts `files/e2e/ACCEPTANCE.md`, `BEHAVIOR.md`, `BEHAVIOR-
 | Execution visibility V1–V5 | 5 pass |
 | Autonomous A1–A7 | 7 pass |
 | Rich communication C1–C8 | 8 pass. C5 (overlay of artifacts in another project folder) was partial and is fixed by serving all registered project folders |
-| Behavioural alignment | v1 partial: no fabricated data and plain answers to simple questions, but rich components were under-used. After the guide revision: results get `metrics` + table, failures get a `callout` + real image, Log citations appear in every reply. "Show me what we have achieved" was not re-tested after the final revision |
+| Behavioural alignment | v1 partial: no fabricated data and plain answers to simple questions, but rich components were under-used. After the guide revision: results get `metrics` + table, failures get a `callout` + real image, progress overviews get `metrics` + `links` to the Log entries, and Log citations appear in every reply; plain questions stay plain |
 | Regression | All unit and browser suites green (`make test`, `make test-ui`). Log tab diagrams pixel-identical before/after. Old threads from a copy of the live DB migrate and render |
 
 Bugs found by independent review and the live run, each fixed with a test:
