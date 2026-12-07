@@ -410,6 +410,27 @@ class AgentChatBrowserTests(unittest.TestCase):
         self.assertEqual(jobs[-1]["status"], "queued")
         self.assertIn(next(item for item in jobs if item["id"] == job["id"])["status"], ("cancelling", "cancelled"))
 
+    def test_load_older_pages_from_first_fetch_and_does_not_replay_notifications(self):
+        store, gid = self.store, self.general["id"]
+        store.set_enabled(gid, True)
+        tid = store.create_thread(gid, {"title": "Matcher ablation"})["id"]
+        store.submit(tid, {"text": "Run the sweep", "nonce": "older"})
+        job = store.claim()
+        store.record(job, "usage", "usage", status="completed", data={"used": 1000, "size": 200000})
+        store.notify(tid, "Early finding", "seen long ago", "info")
+        for index in range(260):
+            store.event(job, "status", f"sweep step {index}")
+        self.open_thread(tid)
+        page = self.page
+        older = page.get_by_role("button", name="Load earlier activity")
+        older.wait_for()
+        # A live update to the oldest row must not move the paging cursor past unseen history.
+        store.record(job, "usage", "usage", status="completed", data={"used": 2000, "size": 200000}, replace=True)
+        page.wait_for_timeout(800)
+        older.click()
+        self.wait_until(lambda: "sweep step 0" in page.locator(".agent-log").text_content())
+        self.assertNotIn("Early finding", page.locator("#workspaceToast").inner_text())
+
     def test_mobile_rich_thread_keeps_composer_in_view(self):
         tid, _ = self.seed()
         self.page.set_viewport_size({"width": 390, "height": 760})

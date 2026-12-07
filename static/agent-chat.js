@@ -245,7 +245,7 @@ const hubChatKit = (() => {
         const ops = lineDiff(diff.old || '', diff.new || '');
         const added = ops.filter(op => op.t === '+').length, removed = ops.filter(op => op.t === '-').length;
         const box = el('div', 'diff');
-        const head = el('div', 'diff-head', icon(diff.old ? 'edit' : 'read'), el('span', 'diff-path', diff.path || 'file'));
+        const head = el('div', 'diff-head', icon(diff.old ? 'edit' : 'read'), el('span', 'diff-path', `\u200e${diff.path || 'file'}\u200e`));
         head.title = diff.path || '';
         head.append(el('span', 'diff-stat', el('span', 'add', `+${added}`), ' ', el('span', 'del', `−${removed}`)));
         if (!diff.old) head.append(el('span', 'chip', 'new file'));
@@ -1253,6 +1253,8 @@ const hubAgents = (() => {
         // ---- Execution timeline -------------------------------------------------------------------
         let eventStore = new Map(), messageStore = new Map(), cursor = 0, liveDraft = null, hasOlder = false;
         let pendingApprovals = [], seenApprovals = new Set(), seenNotices = new Set(), primed = false;
+        // Lowest id fetched by full/paged loads; live deltas may update older rows and must not move it.
+        let oldestLoaded = null;
         const answered = new Map();
         const turns = new Map(), nodeCache = new Map(), openState = new Map(), messageRows = new Map();
         const RUNNING = new Set(['running', 'cancelling']);
@@ -1844,7 +1846,7 @@ const hubAgents = (() => {
         // ---- State merge, rendering and live updates --------------------------------------------
         function resetThreadState() {
             eventStore = new Map(); messageStore = new Map(); cursor = 0; liveDraft = null; hasOlder = false;
-            pendingApprovals = []; seenApprovals = new Set(); seenNotices = new Set(); primed = false;
+            pendingApprovals = []; seenApprovals = new Set(); seenNotices = new Set(); primed = false; oldestLoaded = null;
             answered.clear(); nodeCache.clear(); openState.clear();
             for (const turn of turns.values()) clearTimeout(turn.draftTimer);
             turns.clear();
@@ -1978,6 +1980,8 @@ const hubAgents = (() => {
                 threadState = null;
                 if (first) { lastThread = selected; message.value = drafts[selected]?.text || ''; }
                 applyDelta(data);
+                const loaded = (data.events || []).map(event => event.id);
+                oldestLoaded = loaded.length ? Math.min(...loaded) : null;
                 hasOlder = !!data.has_older_events;
                 // Opening a thread shows its history at once; entrance motion is reserved for new arrivals.
                 render();
@@ -1990,14 +1994,18 @@ const hubAgents = (() => {
             loadModels().then(updateModelChip);
         }
         async function loadOlder() {
-            const ids = [...eventStore.keys()];
-            if (!ids.length) return;
+            if (oldestLoaded == null) return;
             const id = selected;
             older.disabled = true;
             try {
-                const history = await api(`threads/${id}?before=${Math.min(...ids)}`);
+                const history = await api(`threads/${id}?before=${oldestLoaded}`);
                 if (id !== selected) return;
-                for (const event of history.events) eventStore.set(event.id, event);
+                for (const event of history.events) {
+                    eventStore.set(event.id, event);
+                    // Older notifications already happened; never replay their toasts or chimes.
+                    if (event.kind === 'notify') seenNotices.add(event.id);
+                    oldestLoaded = Math.min(oldestLoaded, event.id);
+                }
                 hasOlder = !!history.has_older_events;
                 const height = log.scrollHeight, top = log.scrollTop;
                 render();
@@ -2113,7 +2121,7 @@ const hubAgents = (() => {
             panel.hidden = !on;
             main.querySelector('.shared-chat-panel').hidden = on;
             updateView();
-            if (!on) closeStream();
+            if (!on) { closeStream(); if (typeof hubNotify !== 'undefined' && hubNotify.setApprovals) hubNotify.setApprovals(0); }
             if (on) refresh();
             else if (location.hash.includes('/thread/')) history.replaceState(null, '', `#chat/${channel.id}`);
         }
@@ -2308,7 +2316,7 @@ const hubAgents = (() => {
                     }
                     if (id === selected) openStream(id);
                 } else {
-                    closeStream(); threadState = null; stop.hidden = true; close.hidden = true; state.textContent = service; threadControls.hidden = creating || !service;
+                    closeStream(); threadState = null; if (typeof hubNotify !== 'undefined' && hubNotify.setApprovals) hubNotify.setApprovals(0); stop.hidden = true; close.hidden = true; state.textContent = service; threadControls.hidden = creating || !service;
                     updateSend();
                 }
             } catch (e) { if (!disposed) fail(e.message); }
