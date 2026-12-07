@@ -1,0 +1,370 @@
+{
+  "$id": "projecthub/rich-components",
+  "version": 1,
+  "description": "Rich components for ProjectHub chat. Write a fenced code block whose info string is the component name and whose body is one JSON object, e.g. ```chart {\"data\": [...]} ```. ```mermaid fences render flowcharts. Unknown fields are rejected; omitted optional fields use the documented defaults.",
+  "limits": {
+    "max_block_bytes": 200000,
+    "max_inline_points": 5000,
+    "max_table_rows": 200,
+    "max_source_bytes": 26214400,
+    "max_source_rows": 20000
+  },
+  "sources": {
+    "description": "Anything that names a file (src, source, path) accepts: a path relative to the thread's project directory, an absolute path under an allowed root, 'log-asset:<relative path>' for research-log assets, or (images only) a small 'data:image/png|jpeg|webp|gif;base64,...' URI. Remote http(s) images are not loaded automatically; the reader gets a click-to-load button.",
+    "data_formats": ["csv", "tsv", "json"],
+    "json_shapes": ["[{record}, ...]", "{\"columns\": [...], \"rows\": [[...], ...]}", "{\"data\": [{record}, ...]}"]
+  },
+  "fences": {
+    "mermaid": "Mermaid flowchart/graph (LR, RL, TB, TD, BT) with node shapes, labelled/dotted/thick edges, '&' fan-out and :::intervene markers. Other Mermaid diagram types show their source with a note."
+  },
+  "definitions": {
+    "text": {"type": "string", "maxLength": 200},
+    "caption": {"type": "string", "maxLength": 2000},
+    "src": {"type": "string", "minLength": 1, "maxLength": 4000},
+    "scalar": {"type": ["string", "number", "boolean", "null"], "maxLength": 2000},
+    "record": {"type": "object", "maxProperties": 64, "additionalProperties": {"$ref": "#/definitions/scalar"}},
+    "target": {
+      "type": "string",
+      "maxLength": 2000,
+      "pattern": "^(log#\\d+|#(log|chat|issues|notes|tasks|projects)(/[\\w.-]+)*|project:[\\w.-]+|https?://\\S+)$",
+      "patternHint": "log#N, #log/N, #chat/N, #chat/N/thread/M, #issues/N, project:<id> or an http(s) URL"
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["src"],
+      "properties": {
+        "src": {"$ref": "#/definitions/src"},
+        "label": {"type": "string", "maxLength": 120, "description": "Short label shown on the image."},
+        "caption": {"type": "string", "maxLength": 500},
+        "alt": {"type": "string", "maxLength": 300, "description": "Alt text; defaults to caption or label."}
+      }
+    }
+  },
+  "components": {
+    "chart": {
+      "description": "Line, bar, scatter, area, histogram or heatmap chart (Plotly, loaded on first use). Readers can switch to a data table. Give exactly one of data (inline records), source (csv/tsv/json file) or matrix (heatmap only).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "exactlyOne": [["data", "source", "matrix"]],
+      "onlyWith": {
+        "matrix": {"chart_type": ["heatmap"]},
+        "z": {"chart_type": ["heatmap"]},
+        "bins": {"chart_type": ["histogram"]},
+        "stacked": {"chart_type": ["bar", "area"]},
+        "horizontal": {"chart_type": ["bar"]}
+      },
+      "columnRefs": {"records": "data", "fields": ["x", "y", "z", "group_by", "error_y"]},
+      "properties": {
+        "chart_type": {"type": "string", "enum": ["line", "bar", "scatter", "area", "histogram", "heatmap"], "default": "line"},
+        "title": {"$ref": "#/definitions/text"},
+        "caption": {"$ref": "#/definitions/caption"},
+        "data": {"type": "array", "minItems": 1, "maxItems": 5000, "items": {"$ref": "#/definitions/record"}, "description": "Inline records, e.g. [{\"step\": 1, \"loss\": 0.9}]."},
+        "source": {"$ref": "#/definitions/src", "description": "csv/tsv/json file with a header row / records."},
+        "matrix": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["values"],
+          "description": "Heatmap matrix: values[row][col]; optional x (column labels) and y (row labels).",
+          "properties": {
+            "values": {"type": "array", "minItems": 1, "maxItems": 200, "items": {"type": "array", "maxItems": 200, "items": {"type": ["number", "null"]}}},
+            "x": {"type": "array", "maxItems": 200, "items": {"type": ["string", "number"], "maxLength": 100}},
+            "y": {"type": "array", "maxItems": 200, "items": {"type": ["string", "number"], "maxLength": 100}}
+          }
+        },
+        "x": {"type": "string", "maxLength": 200, "description": "x column; default: first column."},
+        "y": {"type": ["string", "array"], "maxLength": 200, "minItems": 1, "maxItems": 12, "items": {"type": "string", "maxLength": 200}, "description": "y column or columns; default: every numeric column except x."},
+        "z": {"type": "string", "maxLength": 200, "description": "Heatmap value column (records form)."},
+        "group_by": {"type": "string", "maxLength": 200, "description": "Split one y column into a series per distinct value of this column."},
+        "error_y": {"type": ["string", "array"], "maxLength": 200, "maxItems": 12, "items": {"type": "string", "maxLength": 200}, "description": "Column(s) with symmetric error bars, aligned with y."},
+        "x_label": {"type": "string", "maxLength": 100},
+        "y_label": {"type": "string", "maxLength": 100},
+        "x_unit": {"type": "string", "maxLength": 30},
+        "y_unit": {"type": "string", "maxLength": 30},
+        "log_x": {"type": "boolean", "default": false},
+        "log_y": {"type": "boolean", "default": false},
+        "x_range": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": ["number", "null"]}},
+        "y_range": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": ["number", "null"]}},
+        "stacked": {"type": "boolean", "default": false},
+        "horizontal": {"type": "boolean", "default": false},
+        "bins": {"type": "integer", "minimum": 2, "maximum": 200},
+        "reference": {
+          "type": "array",
+          "maxItems": 10,
+          "description": "Reference lines, e.g. a baseline to beat.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["value"],
+            "properties": {
+              "axis": {"type": "string", "enum": ["x", "y"], "default": "y"},
+              "value": {"type": "number"},
+              "label": {"type": "string", "maxLength": 80}
+            }
+          }
+        },
+        "height": {"type": "integer", "minimum": 180, "maximum": 900, "default": 340}
+      },
+      "example": {
+        "chart_type": "bar",
+        "title": "HPatches AUC@10 (subset)",
+        "data": [{"model": "RoMa", "auc10": 0.931}, {"model": "SIFT", "auc10": 0.580}],
+        "x": "model",
+        "y": "auc10",
+        "y_label": "AUC@10",
+        "caption": "Source: log#1."
+      }
+    },
+    "table": {
+      "description": "Sortable data table. Columns may declare better: higher|lower to highlight the best value. Give exactly one of rows (≤200 inline) or source.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "exactlyOne": [["rows", "source"]],
+      "rowArity": {"columns": "columns", "rows": "rows"},
+      "properties": {
+        "title": {"$ref": "#/definitions/text"},
+        "caption": {"$ref": "#/definitions/caption"},
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "description": "Column names, or objects {key, label, unit, align, better}. Default: keys of the first row object / header of the source file.",
+          "items": {
+            "anyOf": [
+              {"type": "string", "maxLength": 200},
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["key"],
+                "properties": {
+                  "key": {"type": "string", "maxLength": 200},
+                  "label": {"type": "string", "maxLength": 200},
+                  "unit": {"type": "string", "maxLength": 30},
+                  "align": {"type": "string", "enum": ["left", "center", "right"]},
+                  "better": {"type": "string", "enum": ["higher", "lower"]}
+                }
+              }
+            ]
+          }
+        },
+        "rows": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "anyOf": [
+              {"type": "array", "maxItems": 50, "items": {"$ref": "#/definitions/scalar"}},
+              {"$ref": "#/definitions/record"}
+            ]
+          }
+        },
+        "source": {"$ref": "#/definitions/src"},
+        "sortable": {"type": "boolean", "default": true}
+      },
+      "example": {
+        "title": "Pilot B — shrinking-patch self-localization (n = 8)",
+        "columns": ["Crop side", {"key": "top1", "label": "Hit top-1", "better": "higher"}, {"key": "err", "label": "Median error", "unit": "m", "better": "lower"}],
+        "rows": [["160 m", 0.875, 26.4], ["20 m", 0.125, 102.0]],
+        "caption": "Source: log#24."
+      }
+    },
+    "metrics": {
+      "description": "Row of headline numbers (KPI cards) with optional delta and direction.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items"],
+      "properties": {
+        "title": {"$ref": "#/definitions/text"},
+        "caption": {"$ref": "#/definitions/caption"},
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "value"],
+            "properties": {
+              "label": {"type": "string", "maxLength": 80},
+              "value": {"type": ["string", "number"], "maxLength": 40},
+              "unit": {"type": "string", "maxLength": 20},
+              "delta": {"type": ["string", "number"], "maxLength": 40, "description": "Change vs a baseline, e.g. +0.06 or \"+3 pp\"."},
+              "direction": {"type": "string", "enum": ["up_good", "down_good", "neutral"], "default": "up_good", "description": "Whether a positive delta is good (green) or bad (red)."},
+              "note": {"type": "string", "maxLength": 200},
+              "href": {"$ref": "#/definitions/target"}
+            }
+          }
+        }
+      },
+      "example": {
+        "items": [
+          {"label": "AUC@10", "value": 0.931, "delta": "+0.022", "direction": "up_good", "note": "RoMa vs LoMa-R"},
+          {"label": "Median time", "value": 2.72, "unit": "s/pair", "delta": "-0.66", "direction": "down_good"}
+        ]
+      }
+    },
+    "images": {
+      "description": "Image grid / gallery with captions; click to enlarge.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items"],
+      "properties": {
+        "title": {"$ref": "#/definitions/text"},
+        "caption": {"$ref": "#/definitions/caption"},
+        "columns": {"type": "integer", "minimum": 1, "maximum": 6, "description": "Default: 1 image → 1, 2 → 2, otherwise 3."},
+        "items": {"type": "array", "minItems": 1, "maxItems": 24, "items": {"$ref": "#/definitions/image"}}
+      },
+      "example": {
+        "columns": 2,
+        "items": [
+          {"src": "log-asset:describe-atlas/hsa_tool_amg_view.jpg", "caption": "AMG view tool"},
+          {"src": "outputs/qualitative/0007.png", "caption": "Failure case: night scene"}
+        ]
+      }
+    },
+    "compare": {
+      "description": "Before/after comparison of two aligned images (drag slider, or side by side).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["before", "after"],
+      "properties": {
+        "title": {"$ref": "#/definitions/text"},
+        "caption": {"$ref": "#/definitions/caption"},
+        "before": {"$ref": "#/definitions/image"},
+        "after": {"$ref": "#/definitions/image"},
+        "mode": {"type": "string", "enum": ["slider", "side_by_side"], "default": "slider"}
+      },
+      "example": {
+        "before": {"src": "outputs/ortho.jpg", "label": "Orthophoto"},
+        "after": {"src": "outputs/semantic.jpg", "label": "Semantic map"},
+        "caption": "Same 2048 px tile."
+      }
+    },
+    "overlay": {
+      "description": "Base image with toggleable, adjustable layers (masks, heatmaps, predictions).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base", "layers"],
+      "properties": {
+        "title": {"$ref": "#/definitions/text"},
+        "caption": {"$ref": "#/definitions/caption"},
+        "base": {"$ref": "#/definitions/src"},
+        "base_label": {"type": "string", "maxLength": 120},
+        "layers": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["src"],
+            "properties": {
+              "src": {"$ref": "#/definitions/src"},
+              "label": {"type": "string", "maxLength": 120},
+              "opacity": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.5},
+              "blend": {"type": "string", "enum": ["normal", "multiply", "screen", "overlay", "lighten", "darken", "difference"], "default": "normal"},
+              "visible": {"type": "boolean", "default": true}
+            }
+          }
+        }
+      },
+      "example": {
+        "base": "outputs/ortho.jpg",
+        "layers": [{"src": "outputs/mask.png", "label": "Predicted mask", "opacity": 0.55}]
+      }
+    },
+    "sources": {
+      "description": "Reference list (papers, repos, datasets, web pages, log entries, files). Give at most one of url, log, path per item.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items"],
+      "properties": {
+        "title": {"$ref": "#/definitions/text"},
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["title"],
+            "atMostOne": [["url", "log", "path"]],
+            "properties": {
+              "title": {"type": "string", "maxLength": 300},
+              "url": {"type": "string", "maxLength": 2000, "pattern": "^https?://\\S+$", "patternHint": "an http(s) URL"},
+              "log": {"type": "integer", "minimum": 1, "description": "Research-log entry number."},
+              "path": {"$ref": "#/definitions/src"},
+              "kind": {"type": "string", "enum": ["paper", "repo", "dataset", "web", "log", "file", "other"]},
+              "authors": {"type": "string", "maxLength": 300},
+              "year": {"type": "integer", "minimum": 1800, "maximum": 2200},
+              "note": {"type": "string", "maxLength": 500}
+            }
+          }
+        }
+      },
+      "example": {
+        "items": [
+          {"title": "RoMa v2", "url": "https://arxiv.org/abs/2511.15706", "kind": "paper", "year": 2025},
+          {"title": "PointMatch Atlas baseline", "log": 1, "note": "Subset numbers used above"}
+        ]
+      }
+    },
+    "links": {
+      "description": "Navigation chips to hub places (log entries, chats, issues, projects) or URLs.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items"],
+      "properties": {
+        "title": {"$ref": "#/definitions/text"},
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 30,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "target"],
+            "properties": {
+              "label": {"type": "string", "maxLength": 120},
+              "target": {"$ref": "#/definitions/target"},
+              "note": {"type": "string", "maxLength": 200}
+            }
+          }
+        }
+      },
+      "example": {
+        "items": [
+          {"label": "Baseline report", "target": "log#1"},
+          {"label": "Issue: flaky eval", "target": "#issues/4"},
+          {"label": "Research Radar", "target": "project:research-radar"}
+        ]
+      }
+    },
+    "artifact": {
+      "description": "Interactive HTML (or SVG) file from the project shown in a sandboxed frame (scripts run, but cannot reach the hub). Includes an open-in-new-tab link.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": {"$ref": "#/definitions/src"},
+        "title": {"$ref": "#/definitions/text"},
+        "caption": {"$ref": "#/definitions/caption"},
+        "height": {"type": "integer", "minimum": 200, "maximum": 1400, "default": 520}
+      },
+      "example": {"path": "reports/atlas.html", "title": "Interactive failure atlas", "height": 600}
+    },
+    "callout": {
+      "description": "Highlighted note: info, warning, success or failure. text is markdown.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "tone": {"type": "string", "enum": ["info", "warning", "success", "failure"], "default": "info"},
+        "title": {"$ref": "#/definitions/text"},
+        "text": {"type": "string", "minLength": 1, "maxLength": 4000}
+      },
+      "example": {"tone": "warning", "title": "Subset numbers", "text": "Not comparable to published full-benchmark results."}
+    }
+  }
+}

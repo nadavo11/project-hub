@@ -1,0 +1,513 @@
+"""Rich chat components: schema validator (rich_components.py) and browser renderers (static/rich.js).
+
+    python -m unittest -v test_rich
+HUB_TEST_CHROME overrides the browser; HUB_RICH_SHOTS=<dir> saves 1440x900 gallery screenshots there.
+"""
+
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import urlopen
+import zlib
+
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sync_playwright = None
+
+import rich_components
+from server import HubServer, Workspace
+from test_ui import FixtureLauncher
+
+ROOT = Path(__file__).resolve().parent
+SCHEMA = json.loads((ROOT / "static/rich-schema.json").read_text())
+DEV_ASSETS = Path.home() / ".local/share/project-hub-dev/log-assets"
+
+
+def fence(kind, spec):
+    return f"```{kind}\n{spec if isinstance(spec, str) else json.dumps(spec, indent=1)}\n```"
+
+
+class ValidatorTests(unittest.TestCase):
+    def errors(self, kind, spec):
+        return rich_components.validate_spec(kind, spec if isinstance(spec, str) else json.dumps(spec))
+
+    def test_every_schema_example_is_valid(self):
+        for kind, component in SCHEMA["components"].items():
+            with self.subTest(kind=kind):
+                self.assertEqual(self.errors(kind, component["example"]), [])
+
+    def test_rich_js_recognises_exactly_the_schema_types(self):
+        source = (ROOT / "static/rich.js").read_text()
+        listed = json.loads(re.search(r"const TYPES = (\[[^\]]*\])", source).group(1).replace("'", '"'))
+        self.assertEqual(listed, list(SCHEMA["components"]))
+
+    def test_unknown_fields_and_missing_fields_are_named(self):
+        errors = self.errors("chart", {"data": [{"a": 1, "b": 2}], "x": "a", "colour": "red"})
+        self.assertEqual(len(errors), 1)
+        self.assertTrue(errors[0].startswith('unknown field "colour" (allowed: '), errors)
+        self.assertEqual(self.errors("metrics", {}), ['missing required field "items"'])
+        self.assertEqual(self.errors("links", {"items": [{"label": "x"}]}), ['items[0]: missing required field "target"'])
+
+    def test_data_source_choices_are_exclusive(self):
+        self.assertEqual(self.errors("table", {"columns": ["a"]}), ["provide one of: rows, source"])
+        self.assertEqual(self.errors("table", {"rows": [[1]], "columns": ["a"], "source": "r.csv"}),
+                         ["provide only one of: rows, source (got rows, source)"])
+        self.assertEqual(self.errors("sources", {"items": [{"title": "t", "url": "https://a.b", "log": 3}]}),
+                         ["items[0]: provide at most one of: url, log, path (got url, log)"])
+
+    def test_chart_columns_and_chart_type_options_are_checked(self):
+        data = [{"step": 1, "loss": 0.5}]
+        self.assertEqual(self.errors("chart", {"data": data, "x": "step", "y": ["loss", "acc"]}),
+                         ['y: column "acc" not found in data (columns: step, loss)'])
+        self.assertEqual(self.errors("chart", {"data": data, "x": "step", "bins": 10}),
+                         ['"bins" is only allowed when chart_type is histogram'])
+        self.assertEqual(self.errors("chart", {"chart_type": "histogram", "data": data, "x": "loss", "bins": 10}), [])
+        self.assertEqual(self.errors("chart", {"chart_type": "pie", "data": data})[0].split(":")[0], "chart_type")
+
+    def test_table_rows_match_columns(self):
+        self.assertEqual(self.errors("table", {"columns": ["a", "b"], "rows": [[1, 2], [3]]}),
+                         ["rows[1]: has 1 cell but there are 2 columns"])
+        self.assertEqual(self.errors("table", {"rows": [[1, 2]]}), ["columns: required when rows are arrays"])
+        self.assertEqual(self.errors("table", {"rows": [{"a": 1}, {"a": 2, "b": 3}]}), [])
+
+    def test_link_targets_limits_and_json_errors(self):
+        self.assertEqual(self.errors("links", {"items": [{"label": "x", "target": "log#12"}, {"label": "y", "target": "#chat/3"},
+                                                         {"label": "z", "target": "project:aerial"}]}), [])
+        bad = self.errors("links", {"items": [{"label": "x", "target": "javascript:alert(1)"}]})
+        self.assertEqual(len(bad), 1)
+        self.assertTrue(bad[0].startswith("items[0].target: must look like"), bad)
+        rows = [[i] for i in range(SCHEMA["limits"]["max_table_rows"] + 1)]
+        self.assertEqual(self.errors("table", {"columns": ["i"], "rows": rows}),
+                         [f"rows: must have at most {SCHEMA['limits']['max_table_rows']} items (got {len(rows)})"])
+        self.assertTrue(self.errors("chart", '{"data": [{"a": NaN}]}')[0].startswith("invalid JSON"))
+        self.assertEqual(self.errors("callout", "  "), ["empty block: expected a JSON object"])
+        self.assertEqual(self.errors("callout", "[]"), ["expected a JSON object, got array"])
+        huge = json.dumps({"text": "x" * (SCHEMA["limits"]["max_block_bytes"] + 1)})
+        self.assertTrue(self.errors("callout", huge)[0].startswith("spec is too large"))
+
+    def test_markdown_scan_reports_components_mermaid_and_unclosed_fences(self):
+        text = "\n".join([
+            "Intro", fence("metrics", {"items": [{"label": "AUC", "value": 0.77}]}),
+            "```python\nprint(1)\n```",
+            "```mermaid\nsequenceDiagram\n A->>B: hi\n```",
+            fence("callout", {"tone": "loud", "text": "x"}),
+            "```chart\n{\"data\": [",
+        ])
+        results = rich_components.validate(text)
+        self.assertEqual([(r["index"], r["type"], r["ok"]) for r in results],
+                         [(0, "metrics", True), (1, "mermaid", True), (2, "callout", False), (3, "chart", False)])
+        self.assertIn("unsupported diagram type", results[1]["warnings"][0])
+        self.assertEqual(results[2]["errors"], ["tone: must be one of: info, warning, success, failure"])
+        self.assertIn("fence is not closed", results[3]["warnings"][0])
+
+    def test_cli_exit_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            good, bad = Path(tmp, "good.md"), Path(tmp, "bad.md")
+            good.write_text(fence("callout", {"text": "ok"}))
+            bad.write_text(fence("callout", {"text": "ok", "icon": "x"}))
+            run = lambda path: subprocess.run([sys.executable, str(ROOT / "rich_components.py"), str(path)],
+                                              capture_output=True, text=True)
+            self.assertEqual(run(good).returncode, 0)
+            failed = run(bad)
+            self.assertEqual(failed.returncode, 1)
+            self.assertIn('unknown field "icon"', failed.stdout)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Browser: a gallery of every component built from real ProjectHub log results (numbers quoted from the cited
+# log entries); images are copies of real log assets when the dev data directory exists, placeholders otherwise.
+
+MATCHERS = [  # log#1 "Subset results" (2 HPatches scenes, 4 HardMatch pairs)
+    {"model": "RoMa", "auc3": 0.770, "auc5": 0.862, "auc10": 0.931, "maa10": 0.611, "sec": 2.72, "mib": 2217},
+    {"model": "LoMa-B", "auc3": 0.632, "auc5": 0.787, "auc10": 0.893, "maa10": 0.574, "sec": 3.36, "mib": 1808},
+    {"model": "LoMa-R", "auc3": 0.666, "auc5": 0.814, "auc10": 0.907, "maa10": 0.618, "sec": 3.38, "mib": 1808},
+    {"model": "SP+LightGlue", "auc3": 0.697, "auc5": 0.818, "auc10": 0.909, "maa10": 0.504, "sec": 0.20, "mib": 911},
+    {"model": "SIFT", "auc3": 0.352, "auc5": 0.459, "auc10": 0.580, "maa10": 0.269, "sec": 0.04, "mib": None},
+]
+PILOT_B = [  # log#24 Pilot B, n = 8 locations per crop size
+    {"crop_m": 160, "top1": 87.5, "top3": 100.0, "median_err_m": 26.4},
+    {"crop_m": 80, "top1": 62.5, "top3": 87.5, "median_err_m": 29.2},
+    {"crop_m": 40, "top1": 62.5, "top3": 75.0, "median_err_m": 29.2},
+    {"crop_m": 20, "top1": 12.5, "top3": 37.5, "median_err_m": 102.0},
+]
+BACKENDS_CSV = """backend,g,masks,time_s,coverage,median_area_px,peak_vram_mib
+UnSAMv2+,0.1,83,4.14,0.036,419,2774
+UnSAMv2+,0.3,101,3.86,0.450,6022,2774
+UnSAMv2+,0.6,25,3.82,0.472,21590,2774
+UnSAMv2+,0.9,10,3.79,0.302,42679,2774
+SAM ViT-H AMG (fp16),,273,2.04,0.672,1404,3847
+"""  # log#6 "Backends on estrel-2025 crop"
+PIPELINE = """flowchart LR
+  pair[Image pair + GT] --> matcher[Matcher, native defaults]
+  matcher --> matches[Tentative matches]
+  matches --> fit{Robust fit}:::intervene
+  fit -->|HPatches| H[Homography -> corner error AUC@3/5/10]
+  fit -->|HardMatch| F[Fundamental -> epipolar mAA@10]
+  F --> score[Score, failed fit = 0]
+  H --> score"""  # log#1 "Evaluation pipeline"
+ARTIFACT = """<!doctype html><meta charset=utf-8><style>
+body{margin:0;font:14px system-ui;background:#141826;color:#e8ecf8;padding:18px}
+h1{font-size:16px;margin:0 0 10px}label{color:#adb6ce}output{font-weight:700;color:#7fdfd2}
+.bar{height:16px;border-radius:5px;background:#7fdfd2;margin:4px 0 10px}</style>
+<h1>Pilot B: top-1 hit rate by crop side (log#24)</h1>
+<label>Crop side <input id=s type=range min=0 max=3 value=0> <output id=o></output></label>
+<div class=bar id=b></div><p id=t></p>
+<script>const d=[[160,7],[80,5],[40,5],[20,1]];const f=()=>{const [m,h]=d[s.value];o.textContent=m+' m';
+b.style.width=(h/8*100)+'%';t.textContent=h+'/8 locations hit (top-1, within 10 m)'};s.oninput=f;f()</script>"""
+
+GALLERY = [
+    ("user", "How do the five matchers compare on the PointMatch Atlas subset? Include speed."),
+    ("assistant", "\n\n".join([
+        "Here is the **log#1** baseline (2 HPatches scenes, 4 HardMatch pairs). RoMa leads on HPatches; "
+        "LoMa-R edges it on HardMatch.",
+        fence("metrics", {"items": [
+            {"label": "Best HPatches AUC@5", "value": 0.862, "note": "RoMa", "href": "log#1"},
+            {"label": "Best HardMatch mAA@10", "value": 0.618, "delta": "+0.007 vs RoMa", "direction": "up_good", "note": "LoMa-R"},
+            {"label": "Fastest learned matcher", "value": 0.20, "unit": "s/pair", "delta": "−2.52 s vs RoMa", "direction": "down_good", "note": "SuperPoint+LightGlue"},
+            {"label": "Peak CUDA memory (RoMa)", "value": 2217, "unit": "MiB", "delta": "+1306 vs SP+LG", "direction": "down_good"},
+        ]}),
+        fence("chart", {"title": "Accuracy by matcher", "chart_type": "bar", "data": MATCHERS, "x": "model",
+                        "y": ["auc5", "auc10", "maa10"], "y_label": "score", "y_range": [0, 1],
+                        "caption": "HPatches AUC@5/@10 and HardMatch mAA@10 from log#1. Subset results, not comparable to published full-benchmark numbers."}),
+        fence("chart", {"title": "Speed vs accuracy", "chart_type": "scatter", "data": [m for m in MATCHERS], "x": "sec", "y": "auc5",
+                        "group_by": "model", "log_x": True, "x_label": "median time", "x_unit": "s/pair", "y_label": "HPatches AUC@5", "height": 300}),
+        fence("table", {"title": "Full results", "columns": [
+            {"key": "model", "label": "Model"}, {"key": "auc3", "label": "AUC@3", "better": "higher"},
+            {"key": "auc5", "label": "AUC@5", "better": "higher"}, {"key": "auc10", "label": "AUC@10", "better": "higher"},
+            {"key": "maa10", "label": "HardMatch mAA@10", "better": "higher"}, {"key": "sec", "label": "Time", "unit": "s/pair", "better": "lower"},
+            {"key": "mib", "label": "Peak CUDA", "unit": "MiB"}], "rows": MATCHERS, "caption": "SIFT runs on CPU (no CUDA peak)."}),
+        fence("callout", {"tone": "warning", "title": "Subset numbers",
+                          "text": "These come from **2 HPatches scenes and 4 HardMatch pairs** — useful for ranking, not for comparison with published benchmarks. See log#1."}),
+    ])),
+    ("user", "Plot the shrinking-patch pilot and show the backend sweep from the CSV."),
+    ("assistant", "\n\n".join([
+        "Pilot B from #log/24: top-1 hits fall sharply below 40 m crops.",
+        fence("chart", {"title": "Shrinking-patch self-localization (n = 8 per size)", "chart_type": "line", "data": PILOT_B,
+                        "x": "crop_m", "y": ["top1", "top3"], "log_x": True, "x_label": "crop side", "x_unit": "m",
+                        "y_label": "hit rate", "y_unit": "%", "y_range": [0, 105],
+                        "reference": [{"axis": "y", "value": 5.8, "label": "chance (area-weighted) 5.8%"}]}),
+        fence("chart", {"title": "Coverage vs mask size", "chart_type": "scatter", "source": "results/backends.csv",
+                        "x": "median_area_px", "y": "coverage", "group_by": "backend", "log_x": True,
+                        "x_label": "median mask area", "x_unit": "px", "y_label": "coverage", "height": 280}),
+        fence("table", {"title": "Backends on estrel-2025 crop (log#6)", "source": "results/backends.csv",
+                        "caption": "n = 1 crop, RTX 5060 8 GB. Loaded from `results/backends.csv`."}),
+        fence("chart", {"title": "Hit rate by crop size", "chart_type": "heatmap", "matrix": {
+            "values": [[87.5, 62.5, 62.5, 12.5], [100.0, 87.5, 75.0, 37.5]], "x": ["160 m", "80 m", "40 m", "20 m"], "y": ["top-1", "top-3"]},
+            "height": 220}),
+    ])),
+    ("user", "Show me the HSA map against the orthophoto, and the segmentation outputs."),
+    ("assistant", "\n\n".join([
+        "Drag the handle to compare the 2025 orthophoto with the v003 semantic render (log#24 source scene).",
+        fence("compare", {"title": "Orthophoto vs semantic map", "before": {"src": "log-asset:gallery/ortho.jpg", "label": "Orthophoto 2025"},
+                          "after": {"src": "log-asset:gallery/semantic.png", "label": "v003 semantic render"},
+                          "caption": "Crops of `hsa_c2_photo_vs_map.jpg` (0.2 m/px)."}),
+        fence("overlay", {"title": "Semantic layer over the orthophoto", "base": "log-asset:gallery/ortho.jpg", "base_label": "Base: 2025 orthophoto",
+                          "layers": [{"src": "log-asset:gallery/semantic-alpha.png", "label": "Semantic render", "opacity": 0.55}]}),
+        fence("images", {"title": "Segmentation outputs", "columns": 3, "items": [
+            {"src": "log-asset:describe-atlas/agentic_amg_segmap_v2.png", "label": "AMG v2", "caption": "Agentic AMG segment map"},
+            {"src": "log-asset:describe-atlas/hsa_tool_amg_view.jpg", "label": "Tool view", "caption": "AMG tool view"},
+            {"src": "log-asset:describe-atlas/hsa_c1_v001_render.jpg", "label": "v001", "caption": "HSA v001 render"}]}),
+    ])),
+    ("user", "Sources, related work and the interactive pilot viewer, please."),
+    ("assistant", "\n\n".join([
+        fence("sources", {"items": [
+            {"title": "PointMatch Atlas baseline: 5 matchers", "log": 1, "note": "Subset results and pipeline"},
+            {"title": "RoMa: Robust Dense Feature Matching", "url": "https://arxiv.org/abs/2305.15404", "authors": "Edstedt et al.", "year": 2024, "kind": "paper"},
+            {"title": "LightGlue: Local Feature Matching at Light Speed", "url": "https://arxiv.org/abs/2306.13643", "authors": "Lindenberger et al.", "year": 2023, "kind": "paper"},
+            {"title": "Backend sweep CSV", "path": "results/backends.csv", "kind": "dataset"}]}),
+        fence("links", {"title": "Related", "items": [
+            {"label": "Matcher baseline", "target": "log#1"}, {"label": "Network-only pilot", "target": "#log/24"},
+            {"label": "Aerial project", "target": "project:aerial"}, {"label": "Issue tracker", "target": "#issues"},
+            {"label": "LightGlue repo", "target": "https://github.com/cvg/LightGlue"}]}),
+        "The evaluation pipeline (fit stage marked as the intervention point):",
+        f"```mermaid\n{PIPELINE}\n```",
+        fence("artifact", {"path": "reports/pilot-b.html", "title": "Pilot B explorer", "height": 220,
+                           "caption": "Sandboxed: scripts run, but the page cannot reach the hub."}),
+        fence("callout", {"tone": "success", "title": "Pre-registered criterion met", "text": "Pilot A: ≥6/12 hits required, **10/12** observed (log#24)."}),
+        "A malformed block degrades to an error card:",
+        "```chart\n{\"chart_type\": \"pie\", \"data\": [{\"a\": 1}], \"colour\": \"red\"}\n```",
+    ])),
+]
+
+
+def _png(path, width, height, rgb):
+    raw = b"".join(b"\x00" + bytes(rgb) * width for _ in range(height))
+    chunk = lambda tag, data: struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def prepare_assets(assets):
+    """Copy real log assets (and derive compare/overlay crops) when available; otherwise write placeholders."""
+    (assets / "gallery").mkdir(parents=True)
+    (assets / "describe-atlas").mkdir()
+    names = ["agentic_amg_segmap_v2.png", "hsa_tool_amg_view.jpg", "hsa_c1_v001_render.jpg"]
+    try:
+        from PIL import Image
+        source = Image.open(DEV_ASSETS / "describe-atlas/hsa_c2_photo_vs_map.jpg").convert("RGB")
+        for name in names:
+            shutil.copy(DEV_ASSETS / "describe-atlas" / name, assets / "describe-atlas" / name)
+    except (ImportError, OSError):
+        for name, colour in zip(names, [(60, 90, 140), (90, 140, 90), (140, 90, 60)]):
+            _png(assets / "describe-atlas" / name, 64, 48, colour)
+        _png(assets / "gallery/ortho.jpg", 64, 64, (70, 90, 70))
+        _png(assets / "gallery/semantic.png", 64, 64, (90, 70, 120))
+        _png(assets / "gallery/semantic-alpha.png", 64, 64, (90, 70, 120))
+        return
+    ortho = source.crop((12, 48, 832, 868))
+    semantic = source.crop((844, 48, 1664, 868))
+    ortho.save(assets / "gallery/ortho.jpg", quality=90)
+    semantic.save(assets / "gallery/semantic.png")
+    rgba = semantic.convert("RGBA")
+    rgba.putdata([(r, g, b, 0 if r + g + b < 120 else 255) for r, g, b, _ in rgba.getdata()])
+    rgba.save(assets / "gallery/semantic-alpha.png")
+
+
+@unittest.skipIf(sync_playwright is None, "Install Playwright to run browser regressions.")
+class RichBrowserTests(unittest.TestCase):
+    THREAD = 7
+    FILES = {"results/backends.csv": (BACKENDS_CSV, "text/csv; charset=utf-8"),
+             "reports/pilot-b.html": (ARTIFACT, "text/html; charset=utf-8")}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.playwright = sync_playwright().start()
+        cls.browser = cls.playwright.chromium.launch(
+            executable_path=os.environ.get("HUB_TEST_CHROME", "/usr/bin/google-chrome"), args=["--no-sandbox"])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.playwright.stop()
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        prepare_assets(self.root / "log-assets")
+        self.log_patch = patch("server.Handler.log_message")
+        self.log_patch.start()
+        self.server = HubServer(("127.0.0.1", 0), FixtureLauncher(self.root), Workspace(self.root / "workspace.json"))
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        self.context = self.browser.new_context(viewport={"width": 1440, "height": 900})
+        self.serve_missing_static()
+        self.context.route(re.compile(rf".*/api/agents/threads/{self.THREAD}/file\?.*"), self.thread_file)
+        self.page = self.context.new_page()
+        self.errors = []
+        self.page.on("pageerror", lambda error: self.errors.append(str(error)))
+        self.page.on("console", lambda m: m.type == "error" and self.errors.append(m.text))
+
+    def tearDown(self):
+        self.context.close()
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+        self.log_patch.stop()
+        self.temp.cleanup()
+        self.assertEqual(self.errors, [], "Unexpected browser errors")
+
+    def serve_missing_static(self):
+        """Serve the rich-component statics from disk only if this server build does not route them yet."""
+        for path in ("/rich.js", "/rich.css", "/diagram.js", "/rich-schema.json", "/vendor/plotly/plotly-cartesian.min.js"):
+            try:
+                urlopen(self.url + path).close()
+                continue
+            except HTTPError:
+                pass
+            file = ROOT / "static" / path.lstrip("/")
+            kind = {".js": "text/javascript", ".css": "text/css", ".json": "application/json"}[file.suffix]
+            self.context.route(self.url + path, self.static_handler(file, kind))
+
+    @staticmethod
+    def static_handler(file, kind):
+        return lambda route: route.fulfill(body=file.read_bytes(), content_type=kind + "; charset=utf-8")
+
+    def thread_file(self, route):
+        """Stand-in for GET /api/agents/threads/<id>/file?path=… (served by the hub in production)."""
+        from urllib.parse import parse_qs, urlsplit
+        path = parse_qs(urlsplit(route.request.url).query).get("path", [""])[0]
+        if path not in self.FILES:
+            route.fulfill(status=404, content_type="application/json", body=json.dumps({"error": "Not found."}))
+            return
+        body, kind = self.FILES[path]
+        route.fulfill(body=body, content_type=kind)
+
+    def open_gallery(self, messages, streaming=False):
+        self.page.goto(self.url + "/#projects")
+        self.page.wait_for_function("typeof hubRich !== 'undefined' && typeof hubMarkdown !== 'undefined'")
+        self.page.add_style_tag(content="""
+            html[data-rich-gallery], html[data-rich-gallery] body { height: auto; overflow: auto; }
+            html[data-rich-gallery] body > :not(#rich-gallery, dialog, #js-plotly-tester) { display: none !important; }
+            #rich-gallery { max-width: 860px; margin: 0 auto; padding: 36px 28px 120px; }
+            .g-msg { margin: 0 0 30px; font-size: 15px; line-height: 1.6; }
+            .g-user { width: fit-content; max-width: 72%; margin-left: auto; padding: 10px 16px; border-radius: 18px;
+                      background: var(--subtle); border: 1px solid var(--border); }
+            .g-assistant .md p { margin: 0 0 12px; }
+        """)
+        self.page.evaluate("""([messages, thread, streaming]) => {
+            document.documentElement.dataset.view = 'chat';
+            document.documentElement.dataset.richGallery = '';
+            const root = document.createElement('main');
+            root.id = 'rich-gallery';
+            for (const [role, text] of messages) {
+                const msg = document.createElement('section');
+                msg.className = 'g-msg g-' + role;
+                if (role === 'user') msg.textContent = text;
+                else msg.append(hubMarkdown.render(text, { thread, streaming }));
+                root.append(msg);
+            }
+            document.body.append(root);
+        }""", [messages, self.THREAD, streaming])
+
+    def wait_rendered(self):
+        self.page.wait_for_function("""() => {
+            const hosts = [...document.querySelectorAll('#rich-gallery hub-rich')];
+            return hosts.length && hosts.every(h => !h.querySelector('.rich-skeleton'))
+                && [...document.querySelectorAll('#rich-gallery hub-rich[data-type=chart]')].every(h => h.querySelector('.main-svg, .rich-error, .rich-notice'));
+        }""", timeout=20000)
+
+    def test_gallery_renders_every_component(self):
+        self.open_gallery(GALLERY)
+        self.wait_rendered()
+        gallery = self.page.locator("#rich-gallery")
+        kinds = gallery.locator("hub-rich").evaluate_all("nodes => nodes.map(n => n.dataset.type)")
+        self.assertEqual(set(kinds), set(SCHEMA["components"]) | {"mermaid"})
+        self.assertEqual(gallery.locator("hub-rich[data-type=chart]:has(.main-svg)").count(), 5)
+        self.assertEqual(gallery.locator(".rich-error").count(), 1)
+        error = gallery.locator(".rich-error").inner_text()
+        self.assertIn("chart_type: must be one of", error)
+        self.assertIn('unknown field "colour"', error)
+        self.assertEqual(gallery.locator(".rich-error details.rich-raw").count(), 1)
+        # Inline table: best values highlighted, sorting by a numeric column.
+        table = gallery.locator("hub-rich[data-type=table]").first
+        self.assertEqual(table.locator("td.rich-best").count(), 5)
+        table.get_by_role("button", name=re.compile("^Time")).click()
+        self.assertEqual(table.locator("tbody tr").first.locator("td").first.inner_text(), "SIFT")
+        # Table from a project file via the thread file endpoint.
+        sourced = gallery.locator("hub-rich[data-type=table]").nth(1)
+        self.assertEqual(sourced.locator("tbody tr").count(), 5)
+        self.assertIn("SAM ViT-H AMG (fp16)", sourced.inner_text())
+        # Chart ↔ data toggle (accessible fallback).
+        chart = gallery.locator("hub-rich[data-type=chart]").first
+        chart.get_by_role("button", name="Data").click()
+        self.assertEqual(chart.locator(".rich-chart-data tbody tr").count(), 5)
+        chart.get_by_role("button", name="Chart").click()
+        self.assertTrue(chart.locator(".rich-plot").is_visible())
+        # Images, compare and overlay load the real assets.
+        self.page.evaluate("document.querySelectorAll('#rich-gallery img[loading=lazy]').forEach(i => { i.loading = 'eager'; })")
+        self.page.wait_for_function("""() => [...document.querySelectorAll('#rich-gallery img')].every(i => i.complete && i.naturalWidth > 0)""")
+        self.assertEqual(gallery.locator(".rich-img-missing").count(), 0)
+        self.save_shots()
+        compare = gallery.locator(".rich-compare")
+        compare.locator("input[type=range]").evaluate("n => { n.value = '20'; n.dispatchEvent(new Event('input', {bubbles: true})); }")
+        self.assertEqual(compare.evaluate("n => n.style.getPropertyValue('--pos')"), "20%")
+        layer = gallery.locator(".rich-overlay-layer")
+        gallery.locator(".rich-overlay-row input[type=checkbox]").uncheck()
+        self.assertTrue(layer.is_hidden())
+        # Diagram reuses the log renderer, with tooltips instead of click-to-expand.
+        diagram = gallery.locator("hub-rich[data-type=mermaid]")
+        self.assertEqual(diagram.locator(".log-flow-node").count(), 7)
+        self.assertEqual(diagram.locator(".log-flow-node.intervene").count(), 1)
+        self.assertGreater(diagram.locator(".log-flow-node title").count(), 0)
+        # Artifact runs sandboxed: scripts allowed, no same-origin access.
+        frame = gallery.locator("iframe.rich-artifact-frame")
+        self.assertEqual(frame.get_attribute("sandbox"), "allow-scripts")
+        self.page.frame_locator("iframe.rich-artifact-frame").locator("text=7/8 locations hit").wait_for()
+        # Internal links stay in the app.
+        self.assertEqual(gallery.locator(".rich-chip", has_text="Matcher baseline").get_attribute("href"), "#log/1")
+        self.assertIsNone(gallery.locator(".rich-chip", has_text="Matcher baseline").get_attribute("target"))
+        self.assertEqual(gallery.locator(".rich-chip", has_text="LightGlue repo").get_attribute("target"), "_blank")
+        self.assertEqual(gallery.locator("a.md-logref", has_text="#log/24").get_attribute("href"), "#log/24")
+        gallery.locator(".rich-chip", has_text="Aerial project").click()
+        self.page.wait_for_function("location.hash === '#projects'")
+        self.page.evaluate("delete document.documentElement.dataset.richGallery")
+        self.page.locator("[data-project-id='aerial'].rich-flash").wait_for()
+
+    def save_shots(self):
+        target = os.environ.get("HUB_RICH_SHOTS")
+        if not target:
+            return
+        Path(target).mkdir(parents=True, exist_ok=True)
+        self.page.wait_for_timeout(400)
+        sections = self.page.locator("#rich-gallery > section")
+        stops = [("metrics", 1, 0), ("chart", 1, 1), ("table", 1, 0), ("chart", 3, 0), ("chart", 3, 1), ("chart", 3, 2),
+                 ("compare", 5, 0), ("overlay", 5, 0), ("images", 5, 0), ("sources", 7, 0), ("mermaid", 7, 0), ("artifact", 7, 0)]
+        for index, (kind, message, nth) in enumerate(stops, 1):
+            host = sections.nth(message).locator(f"hub-rich[data-type={kind}]").nth(nth)
+            host.evaluate("n => n.scrollIntoView({block: 'start'})")
+            self.page.evaluate("window.scrollBy(0, -40)")
+            self.page.wait_for_timeout(250)
+            self.page.screenshot(path=f"{target}/gallery-{index:02d}-{kind}.png")
+        self.page.locator("#rich-gallery > section").nth(5).locator(".rich-img").first.click()
+        self.page.locator("dialog.rich-lightbox[open]").wait_for()
+        self.page.wait_for_timeout(300)
+        self.page.screenshot(path=f"{target}/gallery-13-lightbox.png")
+        self.page.keyboard.press("Escape")
+
+    def test_streaming_placeholders_and_stable_nodes(self):
+        self.open_gallery([])
+        result = self.page.evaluate("""([thread, closed, open]) => {
+            const partial = hubMarkdown.render('Working…\\n\\n' + open, { thread, streaming: true });
+            const first = hubMarkdown.render('Done.\\n\\n' + closed + '\\n\\nmore', { thread, streaming: true }).querySelector('hub-rich');
+            const second = hubMarkdown.render('Done.\\n\\n' + closed + '\\n\\nmore text', { thread, streaming: true }).querySelector('hub-rich');
+            const final = hubMarkdown.render('Done.\\n\\n' + closed, { thread }).querySelector('hub-rich');
+            return { pending: !!partial.querySelector('.rich-pending .rich-skeleton'), raw: partial.querySelector('pre') !== null,
+                     stable: first === second, reusedAtEnd: second === final };
+        }""", [self.THREAD, fence("metrics", {"items": [{"label": "AUC", "value": 0.77}]}), '```metrics\n{"items": [{"label"'])
+        self.assertEqual(result, {"pending": True, "raw": False, "stable": True, "reusedAtEnd": True})
+
+    def test_js_validator_matches_python(self):
+        self.open_gallery([])
+        self.page.wait_for_function("hubRich.schema !== null")
+        cases = [
+            ("chart", {"data": [{"a": 1, "b": 2}], "x": "a", "colour": "red"}),
+            ("chart", {"data": [{"step": 1, "loss": 0.5}], "x": "step", "y": ["loss", "acc"], "bins": 3}),
+            ("chart", {"chart_type": "heatmap", "matrix": {"values": [[1, 2]]}, "data": []}),
+            ("table", {"columns": ["a", "b"], "rows": [[1, 2], [3], "x"]}),
+            ("table", {"rows": [[1, 2]], "sortable": "yes"}),
+            ("metrics", {"items": [{"label": "", "value": True, "direction": "sideways"}], "extra": 1}),
+            ("images", {"items": [], "columns": 9}),
+            ("compare", {"before": {"src": "a.png"}, "after": {}}),
+            ("overlay", {"base": "a.png", "layers": [{"src": "m.png", "opacity": 2, "blend": "glow"}]}),
+            ("sources", {"items": [{"title": "t", "url": "https://a.b", "log": 3, "kind": "blog"}]}),
+            ("links", {"items": [{"label": "x", "target": "javascript:alert(1)"}, {"label": "y", "target": "log#1.5"}]}),
+            ("artifact", {"path": "", "height": 50}),
+            ("callout", {"tone": "loud", "text": 5}),
+            ("callout", ["text"]),
+        ]
+        for kind, spec in cases:
+            with self.subTest(kind=kind, spec=spec):
+                text = json.dumps(spec)
+                self.assertEqual(self.page.evaluate("([k, t]) => hubRich.validate(k, t)", [kind, text]),
+                                 rich_components.validate_spec(kind, text))
+                self.assertNotEqual(rich_components.validate_spec(kind, text), [])
+        for kind, component in SCHEMA["components"].items():
+            self.assertEqual(self.page.evaluate("([k, s]) => hubRich.validate(k, s)", [kind, component["example"]]), [])
+
+    def test_log_tab_still_renders_diagrams(self):
+        entry = self.server.log.create({"title": "Matcher baseline", "kind": "result", "actor": "seed",
+                                        "diagrams": [{"title": "Evaluation pipeline", "source": PIPELINE}],
+                                        "blocks": [{"id": "fit", "name": "Robust fit", "summary": "RANSAC"}]})
+        self.page.goto(f"{self.url}/#log/{entry['number']}")
+        report = self.page.locator(".log-report")
+        report.locator(".log-flow").wait_for()
+        self.assertEqual(report.locator(".log-flow-node").count(), 7)
+        self.assertEqual(report.locator(".log-flow-node title").count(), 0)
+        report.locator('.log-flow-node[data-node="fit"]').click()
+        self.page.wait_for_function("document.querySelector('.log-block[data-block=\"fit\"]').open")
+
+
+if __name__ == "__main__":
+    unittest.main()
