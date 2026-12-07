@@ -71,7 +71,7 @@ The workspace itself (chat, notes, tasks, issues, launcher) needs no agent at al
 - **Trash** – deleted items (and their messages/tasks) are recoverable.
 - **Project launcher** – cards that start and open local apps on demand.
 - **[Dataset Explorer](disaster_explorer/README.md)** – compare real pre/post satellite chips, georeferenced disaster maps and post-event 3D point clouds. The guide covers local data installation and full-release import options.
-- **Private AI threads (optional)** – hand a task to a Copilot, Antigravity, Claude Code or Codex agent and follow the conversation.
+- **Private AI threads (optional)** – hand a task to a Copilot, Antigravity, Claude Code or Codex agent and follow the conversation. With Copilot (driven live over the Agent Client Protocol) you get streamed replies, an execution timeline of real tool calls with arguments, output and diffs, nested subagents, approval cards, a `/` command palette, model/mode/effort/permission controls, a context meter, interrupt-and-send, and persistent waits that wake the thread when a background job, file, log line, port or timer fires. Agents answer with rich components – charts, metrics, tables, Mermaid diagrams, image comparisons and overlays, sources and Log links – rendered natively in the thread. See [docs/CHAT_UPGRADE.md](docs/CHAT_UPGRADE.md).
 
 ## Quick start
 
@@ -120,6 +120,9 @@ Links are shareable: `#chat/3`, `#notes/7`, `#tasks/1`, `#log/4`. Writing `log#4
 | `HUB_CLAUDE` | `claude` on `PATH` | Path to the Claude Code CLI |
 | `HUB_CODEX` | `codex` on `PATH` | Path to the Codex CLI |
 | `HUB_AGENT_CWD` | `$HOME` | Working directory for agents |
+| `HUB_COPILOT_TRANSPORT` | `acp` | `cli` restores the previous one-process-per-turn Copilot transport (see [docs/AGENT_BACKENDS.md](docs/AGENT_BACKENDS.md) for `HUB_ACP_*`) |
+| `HUB_RICH_ROOTS` | – | Extra folders (`:`-separated) whose files chat components may show; project folders and log assets are always allowed |
+| `HUB_DATA_DIR` | `data/` | Relocate hub data (e.g. a separate dev instance) |
 
 Your data lives in `data/` (git-ignored): `workspace.json` (with a `.bak`) and `data/agents/` (SQLite + operator key). Back up that folder.
 
@@ -156,9 +159,13 @@ Layout:
 ```
 server.py        HTTP server, workspace store, project launcher
 agent_chat.py    durable private-thread store (SQLite)
-agent_worker.py  coordinator that runs Copilot CLI per thread
+agent_worker.py  coordinator that runs agent turns (Copilot over ACP, other CLIs per turn)
+acp_client.py    stdlib Agent Client Protocol client
+hub_mcp.py       hub tools for agents (Log, links, waits, background runs, notify, GPU, component validation)
+rich_components.py  server-side validator for chat rich components (shares static/rich-schema.json)
+agent_presentation.md  communication guide appended to agent prompts; skills/ holds projecthub-presentation
 launch.py        start service + open browser
-static/          index.html, app.js (projects), workspace.js (chat/notes/tasks), agent-chat.js, markdown.js (safe md + math renderer), CSS
+static/          index.html, app.js (projects), workspace.js (chat/notes/tasks), agent-chat.js, markdown.js (safe md + math renderer), rich.js + diagram.js (rich components), CSS, vendor/
 systemd/         unit templates used by install.sh
 test_*.py        unit and browser tests
 ```
