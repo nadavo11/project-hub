@@ -1013,6 +1013,17 @@ def prompt(ident, params):
         update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "edit-1", "status": "completed",
                      "content": [{"type": "diff", "path": "/w/a.txt", "oldText": "", "newText": "hi"}]})
         chunk(sid, "Edited")
+    elif "EXIT1" in text:
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "sh-1", "title": "cat missing", "kind": "execute",
+                     "status": "pending", "rawInput": {"command": "cat missing"}})
+        out = "cat: missing: No such file or directory\n<shellId: 0 completed with exit code 1>"
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "sh-1", "status": "completed",
+                     "rawOutput": {"content": out, "contents": [{"type": "shell_exit", "shellId": "0", "exitCode": 1}]}})
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "sh-2", "title": "true", "kind": "execute",
+                     "status": "pending", "rawInput": {"command": "true"}})
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "sh-2", "status": "completed",
+                     "rawOutput": {"content": "", "contents": [{"type": "shell_exit", "shellId": "1", "exitCode": 0}]}})
+        chunk(sid, "Ran")
     else:
         chunk(sid, "Working on it.")
         shell_tool(sid, "call-1", "ls -la")
@@ -1253,6 +1264,14 @@ class AcpTransportTests(unittest.TestCase):
         [tool] = self.events("tool")
         self.assertEqual(tool["data"]["diffs"], [{"path": "/w/a.txt", "old": "", "new": "hi"}])
         self.assertEqual(tool["data"]["locations"], [{"path": "/w/a.txt"}])
+
+    def test_nonzero_shell_exit_is_recorded_as_failed_tool(self):
+        self.turn("EXIT1 please", "n1")
+        failed, ok = self.events("tool")
+        self.assertEqual((failed["status"], failed["data"]["error"]), (
+            "failed", {"code": "exit", "message": "Exited with code 1"}))
+        self.assertIn("No such file", failed["data"]["output"])
+        self.assertEqual((ok["status"], ok["data"]["error"]), ("completed", None))
 
     def wait_approval(self):
         return self.wait_for(lambda: self.view()["approvals"])[0]

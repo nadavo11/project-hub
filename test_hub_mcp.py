@@ -301,5 +301,26 @@ class HubMcpTests(unittest.TestCase):
             self.assertIn("Validator unavailable", result["content"][0]["text"])
 
 
+    def test_validate_components_warns_about_files_the_hub_cannot_show(self):
+        if not (ROOT / "rich_components.py").exists():
+            self.skipTest("rich_components.py is not present")
+        (self.cwd / "mask.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        outside = Path(self.temp.name) / "elsewhere.png"
+        outside.write_bytes(b"\x89PNG\r\n\x1a\n")
+        spec = {"base": "mask.png", "layers": [{"src": str(outside), "label": "Outside"},
+                                               {"src": "log-asset:run1/curve.png", "label": "Asset"},
+                                               {"src": "missing.png", "label": "Missing"}]}
+        result = self.mcp.call("validate_components", markdown="```overlay\n" + json.dumps(spec) + "\n```")
+        self.assertTrue(result["structuredContent"]["ok"], result)
+        warnings = result["structuredContent"]["file_warnings"]
+        self.assertEqual(len(warnings), 2, warnings)
+        self.assertIn("outside this thread's project folder", warnings[0])
+        self.assertIn("missing.png: file not found", warnings[1])
+        self.assertIn("File warnings", result["content"][0]["text"])
+        clean = self.mcp.call("validate_components", markdown="```overlay\n" + json.dumps(
+            {"base": "mask.png", "layers": [{"src": "log-asset:run1/curve.png", "label": "Asset"}]}) + "\n```")
+        self.assertEqual(clean["structuredContent"]["file_warnings"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

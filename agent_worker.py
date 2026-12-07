@@ -32,7 +32,7 @@ from agent_chat import (
     normalize_backend,
 )
 from log import log_guide
-from projects import project_context, project_directory
+from projects import load_custom, project_context, project_directory
 
 
 ROOT = Path(__file__).resolve().parent
@@ -205,6 +205,11 @@ def _tool_output(update):
     if isinstance(raw, dict):
         if raw.get("code") or (update.get("status") == "failed" and raw.get("message")):
             error = {"code": str(raw.get("code") or "error")[:100], "message": _clip(raw.get("message") or "", 2000)}
+        exits = [item.get("exitCode") for item in raw.get("contents") or []
+                 if isinstance(item, dict) and item.get("type") == "shell_exit"]
+        if not error and exits and isinstance(exits[-1], int) and exits[-1] != 0:
+            # Copilot reports a shell command that exited non-zero as "completed"; the exit code is the failure.
+            error = {"code": "exit", "message": f"Exited with code {exits[-1]}"}
         if not texts:
             content = raw.get("content") if isinstance(raw.get("content"), str) else raw.get("detailedContent")
             if isinstance(content, str):
@@ -357,6 +362,8 @@ class AcpHost:
             if option is None:
                 if config_id == "model":
                     self.set_model_fallback(turn, wanted)
+                elif config_id == "reasoning_effort" and self.config.get("options"):
+                    turn.warn(f"The current model does not offer a reasoning effort setting; '{wanted}' is not applied.")
                 continue
             if value is None:
                 turn.warn(f"Copilot does not offer {config_id} '{wanted}' for this session; "
@@ -602,6 +609,8 @@ class AcpTurn:
                 data["error"] = error
         status = update.get("status") if update.get("status") in (
             "pending", "in_progress", "completed", "failed") else None
+        if status == "completed" and (data.get("error") or {}).get("code") == "exit":
+            status = "failed"
         if status:
             info["status"] = status
         if status in ("completed", "failed") and "ended" not in info:
@@ -1335,6 +1344,8 @@ class Coordinator:
                             job = self.store.claim()
                             if not job:
                                 break
+                            # Operator-created badges live in projects.json; the server may add them at any time.
+                            load_custom(self.store.directory.parent / "projects.json")
                             active.add(executor.submit(self.run_job, job))
                         self.stopping.wait(1)
                 finally:

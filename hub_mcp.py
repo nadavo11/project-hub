@@ -690,12 +690,62 @@ def validate_components(hub, args):
                         f"{error}). Components were not checked.")
     problems = validate(args["markdown"])
     problems = [p for p in problems if p.get("errors")] if isinstance(problems, list) else problems
+    file_warnings = _unservable_files(hub, rich_components, args["markdown"])
+    tail = ["", "File warnings (the hub will not show these; use a file inside the project folder or "
+                "`log-asset:<path>`):"] + [f"- {w}" for w in file_warnings] if file_warnings else []
     if not problems:
-        return "All rich component blocks are valid.", {"ok": True, "problems": []}
+        return "\n".join(["All rich component blocks are valid."] + tail), \
+            {"ok": True, "problems": [], "file_warnings": file_warnings}
     lines = [f"{len(problems)} invalid block(s):"]
     for p in problems:
         lines.append(f"- block {p.get('index')} ({p.get('type')}): " + "; ".join(map(str, p.get("errors", []))))
-    return "\n".join(lines), {"ok": False, "problems": problems}
+    return "\n".join(lines + tail), {"ok": False, "problems": problems, "file_warnings": file_warnings}
+
+
+FILE_KEYS = {"src", "base", "path", "source"}
+
+
+def _unservable_files(hub, rich_components, markdown):
+    """Files referenced by component blocks that the hub file viewer would refuse (same roots as server.py)."""
+    try:
+        with hub.store().connect() as db:
+            project = hub.thread_row(db).get("project") or ""
+    except ToolError:
+        return []  # no thread context (plain CLI): paths cannot be checked
+    roots = [Path(hub.default_cwd(project)), hub.data / "log-assets"]
+    roots += [Path(item) for item in os.environ.get("HUB_RICH_ROOTS", "").split(os.pathsep) if item.strip()]
+    roots = [Path(os.path.realpath(root.expanduser())) for root in roots]
+    found = []
+
+    def walk(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key in FILE_KEYS and isinstance(item, str):
+                    found.append(item)
+                else:
+                    walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    for _line, info, body, _closed in rich_components.fences(markdown):
+        if info == "mermaid":
+            continue
+        try:
+            walk(json.loads(body))
+        except ValueError:
+            continue
+    warnings = []
+    for ref in dict.fromkeys(found):
+        if re.match(r"^(https?:|data:|log-asset:|log#|project:|#|mailto:)", ref.strip()) or "\n" in ref:
+            continue
+        candidate = Path(ref).expanduser()
+        real = Path(os.path.realpath(candidate if candidate.is_absolute() else roots[0] / candidate))
+        if not any(real.is_relative_to(root) for root in roots):
+            warnings.append(f"{ref}: outside this thread's project folder and the log assets")
+        elif not real.exists():
+            warnings.append(f"{ref}: file not found")
+    return warnings
 
 
 # ---------------------------------------------------------------- tool registry
@@ -843,7 +893,8 @@ TOOLS = [
      "annotations": READ_ONLY,
      "description": "Validate the rich component fenced blocks (chart, table, metrics, images, compare, overlay, "
                     "sources, links, artifact, mermaid ...) in a markdown reply draft against the hub schema before "
-                    "sending it. Returns per-block errors. See the projecthub-presentation skill for the schemas.",
+                    "sending it. Returns per-block errors, and warns about referenced files the hub cannot show "
+                    "(outside the thread's project folder and log assets, or missing). See the projecthub-presentation skill for the schemas.",
      "inputSchema": _obj({"markdown": _s("The reply markdown (or just the blocks) to check.", maxLength=200000)},
                          ["markdown"])},
 ]
