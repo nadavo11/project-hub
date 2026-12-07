@@ -822,6 +822,14 @@ class AcpPool:
     def acquire(self, job, cwd, executable):
         thread = job["thread"]
         stale = []
+        # The previous turn's job is finished just before its host is released; allow that short gap.
+        deadline = time.monotonic() + 10
+        while True:
+            with self.lock:
+                host = self.hosts.get(thread)
+                if host is None or not host.busy or time.monotonic() >= deadline:
+                    break
+            time.sleep(0.05)
         with self.lock:
             host = self.hosts.get(thread)
             if host is not None and (not host.alive or host.cwd != str(cwd)):

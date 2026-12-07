@@ -510,6 +510,9 @@ class AgentStore:
     @staticmethod
     def _stamp(db, thread):
         """A per-thread strictly increasing `updated` value so `since` cursors never skip a committed row."""
+        # Stamp under the write lock: otherwise a concurrent writer can commit a later stamp first.
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
         latest = db.execute("SELECT max(updated) FROM events WHERE thread=?", (thread,)).fetchone()[0] or 0.0
         return max(time.time(), latest + 1e-6)
 

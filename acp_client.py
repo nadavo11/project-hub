@@ -258,7 +258,11 @@ class ACPClient:
                 except ValueError:
                     continue
                 if isinstance(message, dict):
-                    self._dispatch(message)
+                    try:
+                        self._dispatch(message)
+                    except Exception as error:  # one malformed frame must not kill the reader
+                        if self.log:
+                            self.log.write("!!", f"dropped frame: {type(error).__name__}: {error}")
         except (OSError, ValueError):
             pass
         code = self.process.poll()
@@ -268,6 +272,8 @@ class ACPClient:
     def _dispatch(self, message):
         method = message.get("method")
         ident = message.get("id")
+        if ident is not None and (isinstance(ident, bool) or not isinstance(ident, (str, int))):
+            return
         if method is None and ident is not None:
             with self._lock:
                 pending = self._pending.pop(ident, None)

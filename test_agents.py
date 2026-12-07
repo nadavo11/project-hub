@@ -37,6 +37,34 @@ class AgentStoreTests(unittest.TestCase):
             jobs.append(job)
         self.assertIn("gpt-x", [job["model"] for job in jobs])
 
+    def test_event_stamps_follow_commit_order_under_concurrent_writers(self):
+        import threading
+        self.submit(self.first)
+        job = self.store.claim()
+        stamped, done = threading.Event(), threading.Event()
+
+        def late_writer():
+            stamped.wait(5)
+            self.store.record(job, "tool", "c1", text="later", status="completed")
+            done.set()
+
+        worker = threading.Thread(target=late_writer)
+        worker.start()
+        with self.store.connect() as db:
+            now = AgentStore._stamp(db, job["thread"])
+            stamped.set()
+            # A concurrent writer must not commit a later stamp before this row commits (a cursor would skip it).
+            committed_first = done.wait(0.5)
+            db.execute("INSERT INTO events(thread,job,kind,text,created,updated) VALUES(?,?,?,?,?,?)",
+                       (job["thread"], job["id"], "assistant", "slow", now, now))
+        worker.join(10)
+        self.assertFalse(committed_first)
+        with self.store.connect() as db:
+            rows = db.execute("SELECT text, updated FROM events WHERE thread=? AND text IN ('slow','later')",
+                              (self.first["id"],)).fetchall()
+        stamps = {row["text"]: row["updated"] for row in rows}
+        self.assertLess(stamps["slow"], stamps["later"])
+
     def test_hosting_channel_prefers_the_project_channel(self):
         self.store.set_enabled(2, True)
         self.assertEqual(self.store.hosting_channel({1, 2}), 1)
