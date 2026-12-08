@@ -9,13 +9,13 @@ const hubChrome = (() => {
 
     // Topbar: condense on user-driven scroll down, restore on scroll up, at the top,
     // when the pointer reaches the top edge, or when keyboard focus enters it.
-    const OFFSET = 48, TOLERANCE_DOWN = 10, TOLERANCE_UP = 24, INTENT_MS = 350;
+    const OFFSET = 48, TOLERANCE_DOWN = 10, TOLERANCE_UP = 24, INTENT_MS = 350, SETTLE_MS = 450;
     const positions = new WeakMap();
-    let travel = 0, intentAt = 0, pointerHeld = false;
+    let travel = 0, intentAt = 0, changedAt = -Infinity, pointerHeld = false;
 
     function setCompact(on) {
         const next = on ? 'compact' : 'full';
-        if (root.dataset.chrome !== next) root.dataset.chrome = next;
+        if (root.dataset.chrome !== next) { root.dataset.chrome = next; changedAt = performance.now(); }
         travel = 0;
     }
     function ignored(node) {
@@ -29,8 +29,13 @@ const hubChrome = (() => {
         if (last === undefined || top === last) return;
         // Programmatic scrolls (new chat messages, restored positions) never move the chrome.
         if (!pointerHeld && performance.now() - intentAt > INTENT_MS) return;
-        if (top <= OFFSET) { setCompact(false); return; }
-        const delta = top - last;
+        // Collapsing bars resize the scrollers they sit above; that reflow is not the user scrolling.
+        if (performance.now() - changedAt < SETTLE_MS) return;
+        // Conversations rest at their newest message, so reading means scrolling up: mirror the rule.
+        const anchoredEnd = node.matches('.chat-log, .agent-log');
+        const fromRest = anchoredEnd ? node.scrollHeight - node.clientHeight - top : top;
+        if (fromRest <= OFFSET) { setCompact(false); return; }
+        const delta = anchoredEnd ? last - top : top - last;
         travel = Math.sign(delta) === Math.sign(travel) ? travel + delta : delta;
         if (travel > TOLERANCE_DOWN) setCompact(true);
         else if (travel < -TOLERANCE_UP) setCompact(false);

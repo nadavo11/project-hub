@@ -532,3 +532,23 @@ details[open] > summary > .ic.chev { transform: rotate(90deg); }
 .approval-diffsum { color: var(--muted); font-size: 12px; }
 .approval-diffsum .tl-delta { margin-left: 0; }
 .sub-result.is-receipt .sub-result-text { color: var(--muted); font-size: 12px; }
+
+/* Chat chrome: slimmer bars above the conversation; while reading in chat, the channel
+   header and thread settings fold away (tabs stay) and return on scroll up (see chrome.js). */
+@media (min-width: 701px) {
+    #wsMain > .pane-head { min-height: 54px; gap: 6px; padding: 7px 12px 7px 16px; }
+    #wsMain > .pane-head .icon-pick { width: 34px; height: 34px; border-radius: 10px; font-size: 18px; }
+    #wsMain > .pane-head input.pane-title { font-size: 17px; padding-block: 4px; }
+    #wsMain > .pane-head .emoji-add { top: 2px; }
+    #wsMain > .pane-head :is(.agent-channel-controls .btn, .identity-control) { min-height: 32px; padding-block: 4px; }
+    #wsMain > .pane-head .agent-more > summary { min-width: 32px; min-height: 32px; }
+    .chat-modes { gap: 6px; padding: 1px 12px; }
+    .chat-tabs { padding: 3px; }
+    .chat-tab { min-height: 30px; padding: 4px 11px; }
+    .chat-modes > .btn { min-height: 30px; padding-block: 3px; }
+    .chat-archive-toggle { min-height: 30px; padding-block: 4px; }
+    .agent-sessionbar { padding: 2px 12px; }
+    .agent-sessionbar :is(.sb-field, .sb-select, .sb-session) { min-height: 28px; }
+}
+#wsMain > .pane-head, .agent-sessionbar { max-height: 220px; transition: max-height 360ms var(--ease-sheet), min-height 360ms var(--ease-sheet), padding 360ms var(--ease-sheet), border-width 360ms var(--ease-sheet), opacity 200ms ease, visibility 360ms; }
+html[data-view="chat"][data-chrome="compact"] :is(#wsMain > .pane-head, .agent-sessionbar) { max-height: 0; min-height: 0; padding-block: 0; border-bottom-width: 0; opacity: 0; visibility: hidden; overflow: hidden; }
