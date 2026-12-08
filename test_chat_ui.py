@@ -89,6 +89,7 @@ class AgentChatBrowserTests(unittest.TestCase):
         self.thread.start()
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         self.context = self.browser.new_context(viewport={"width": 1440, "height": 900})
+        self.context.add_init_script(test_ui.PIN_CHAT_BARS)
         self.page = self.context.new_page()
         self.errors = []
         self.page.on("pageerror", lambda error: self.errors.append(str(error)))

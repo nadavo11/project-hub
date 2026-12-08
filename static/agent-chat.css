@@ -533,8 +533,9 @@ details[open] > summary > .ic.chev { transform: rotate(90deg); }
 .approval-diffsum .tl-delta { margin-left: 0; }
 .sub-result.is-receipt .sub-result-text { color: var(--muted); font-size: 12px; }
 
-/* Chat chrome: slimmer bars above the conversation; while reading in chat, the channel
-   header and thread settings fold away (tabs stay) and return on scroll up (see chrome.js). */
+/* Chat chrome: slimmer bars above the conversation. With a mouse, the channel header and
+   thread settings rest folded under the tab row and unfold on hover; on touch they fold while
+   reading history and return on scroll (see chrome.js). */
 @media (min-width: 701px) {
     #wsMain > .pane-head { min-height: 54px; gap: 6px; padding: 7px 12px 7px 16px; }
     #wsMain > .pane-head .icon-pick { width: 34px; height: 34px; border-radius: 10px; font-size: 18px; }
@@ -551,4 +552,9 @@ details[open] > summary > .ic.chev { transform: rotate(90deg); }
     .agent-sessionbar :is(.sb-field, .sb-select, .sb-session) { min-height: 28px; }
 }
 #wsMain > .pane-head, .agent-sessionbar { max-height: 220px; transition: max-height 360ms var(--ease-sheet), min-height 360ms var(--ease-sheet), padding 360ms var(--ease-sheet), border-width 360ms var(--ease-sheet), opacity 200ms ease, visibility 360ms; }
-html[data-view="chat"][data-chrome="compact"] :is(#wsMain > .pane-head, .agent-sessionbar) { max-height: 0; min-height: 0; padding-block: 0; border-bottom-width: 0; opacity: 0; visibility: hidden; overflow: hidden; }
+@media (hover: hover) and (pointer: fine) {
+    html[data-view="chat"]:not([data-chat-bars="peek"]) :is(#wsMain > .pane-head, .agent-sessionbar) { max-height: 0; min-height: 0; padding-block: 0; border-bottom-width: 0; opacity: 0; visibility: hidden; overflow: hidden; }
+}
+@media not ((hover: hover) and (pointer: fine)) {
+    html[data-view="chat"][data-chrome="compact"] :is(#wsMain > .pane-head, .agent-sessionbar) { max-height: 0; min-height: 0; padding-block: 0; border-bottom-width: 0; opacity: 0; visibility: hidden; overflow: hidden; }
+}

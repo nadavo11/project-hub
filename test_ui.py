@@ -49,6 +49,13 @@ class FixtureLauncher:
         ]
 
 
+# Chat bars unfold on hover; tests that drive their controls directly keep them unfolded.
+PIN_CHAT_BARS = """document.addEventListener('DOMContentLoaded', () => new MutationObserver(() => {
+    const root = document.documentElement;
+    if (!window.hubHoverBars && root.dataset.chatBars === 'rest') root.dataset.chatBars = 'peek';
+}).observe(document.documentElement, {attributes: true, attributeFilter: ['data-chat-bars']}));"""
+
+
 @unittest.skipIf(sync_playwright is None, "Install Playwright to run browser regressions.")
 class WorkspaceBrowserTests(unittest.TestCase):
     @classmethod
@@ -83,6 +90,7 @@ class WorkspaceBrowserTests(unittest.TestCase):
         self.thread.start()
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         self.context = self.browser.new_context(viewport={"width": 1440, "height": 900})
+        self.context.add_init_script(PIN_CHAT_BARS)
         self.page = self.context.new_page()
         self.errors = []
         self.page.on("pageerror", lambda error: self.errors.append(str(error)))
@@ -436,6 +444,21 @@ class WorkspaceBrowserTests(unittest.TestCase):
         self.page.wait_for_function("document.documentElement.dataset.chrome === 'compact'")
         self.page.mouse.move(700, 4)
         self.page.wait_for_function("document.documentElement.dataset.chrome === 'full'")
+        self.assertEqual(self.errors, [])
+
+    def test_chat_bars_rest_folded_and_unfold_on_hover(self):
+        self.page.add_init_script("window.hubHoverBars = true")
+        self.page.goto(f"{self.url}/#chat/{self.general['id']}")
+        self.page.locator(".composer textarea").wait_for()
+        title = self.page.locator("#wsMain > .pane-head input.pane-title")
+        title.wait_for(state="hidden")
+        self.page.locator(".chat-modes").hover()
+        title.wait_for(state="visible")
+        title.hover()
+        self.page.wait_for_timeout(500)
+        self.assertTrue(title.is_visible())
+        self.page.mouse.move(700, 800)
+        title.wait_for(state="hidden")
         self.assertEqual(self.errors, [])
 
     def test_navigation_motion_settles_and_task_progress_tracks_completion(self):
