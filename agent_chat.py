@@ -32,16 +32,19 @@ def agent_file_roots(cwd, log_assets):
 
     The thread's working directory comes first (relative paths resolve against it), then the log assets, every
     registered project folder (built-in and projects.json badges, since research artifacts often live in a sibling
-    project) and HUB_RICH_ROOTS. All are realpaths; the filesystem root is never a root.
+    project) and HUB_RICH_ROOTS. All are realpaths; the filesystem root, $HOME and its ancestors are never roots.
     """
     candidates = [cwd, log_assets]
     candidates += [directory for _name, directory in list(hub_projects.PROJECTS.values())]
     candidates += [item for item in os.environ.get("HUB_RICH_ROOTS", "").split(os.pathsep) if item.strip()]
+    home = Path(os.path.realpath(Path.home()))
     roots = []
     for item in candidates:
         if not item:
             continue
         root = Path(os.path.realpath(Path(item).expanduser()))
+        if home.is_relative_to(root):
+            continue  # a thread without a project falls back to $HOME, which must never be browsable
         if root != Path(root.anchor) and root not in roots and (not roots or root.is_dir()):
             roots.append(root)
     return roots

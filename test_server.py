@@ -1234,6 +1234,14 @@ class AgentRuntimeHTTPTests(unittest.TestCase):
             self.assertIn("Content-Security-Policy", headers)
         self.assertEqual(self.call("GET", self.url("/file?path=data.csv"), cookie=False)[0], 401)
 
+    def test_home_directory_is_never_a_file_root(self):
+        from agent_chat import agent_file_roots
+        home = Path(self.temp.name) / "home"
+        (home / "proj").mkdir(parents=True)
+        with patch.object(Path, "home", return_value=home):
+            self.assertNotIn(home.resolve(), agent_file_roots(str(home), None))
+            self.assertIn((home / "proj").resolve(), agent_file_roots(str(home / "proj"), None))
+
     def test_file_endpoint_serves_other_registered_project_folders(self):
         import projects
         other = Path(self.temp.name) / "sibling-atlas"
