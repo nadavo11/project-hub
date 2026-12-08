@@ -491,6 +491,31 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(restored["item"]["body"], "First editor")
         self.assertEqual(call("extra/notes")[0], 404)
 
+    def test_channels_archive_and_reorder_atomically(self):
+        headers = {"Origin": f"http://{self.host}", "Content-Type": "application/json"}
+
+        def call(path, method="GET", body=None):
+            status, data = self.request(
+                "/api/workspace/" + path, method, headers,
+                json.dumps(body) if body is not None else None,
+            )
+            return status, json.loads(data)
+
+        general = call("channels")[1]["items"][0]["id"]
+        bugs = call("channels", "POST", {"name": "Bugs"})[1]["id"]
+        status, archived = call(f"channels/{bugs}", "PATCH", {"archived": True})
+        self.assertEqual((status, archived["archived"]), (200, True))
+        self.assertEqual(call(f"channels/{bugs}", "PATCH", {"archived": "yes"})[0], 400)
+        status, ordered = call("channels/order", "POST", {"ids": [bugs, general]})
+        self.assertEqual((status, [c["id"] for c in ordered["items"]]), (200, [bugs, general]))
+        self.assertEqual(call("channels/order", "POST", {"ids": [bugs]})[0], 409)
+        self.assertEqual(call("channels/order", "POST", {"ids": [bugs, bugs]})[0], 409)
+        self.assertEqual(call("channels/order", "POST", ["x"])[0], 400)
+        self.assertEqual(call("notes/order", "POST", {"ids": []})[0], 400)
+        reloaded = Workspace(self.server.workspace.path)
+        self.assertEqual([c["id"] for c in reloaded.list("channels")], [bugs, general])
+        self.assertTrue(reloaded.list("channels")[0]["archived"])
+
     def test_research_json_is_served_without_double_encoding(self):
         status, body = self.request(
             "/prior-art/coarse-geo-localization-survey/evidence.json"

@@ -388,6 +388,56 @@ class WorkspaceBrowserTests(unittest.TestCase):
         self.assertFalse(self.page.locator("#wsMain").is_visible())
         self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 390)
 
+    def test_channels_organise_and_chrome_collapses(self):
+        self.page.set_viewport_size({"width": 1440, "height": 900})
+        self.page.goto(f"{self.url}/#chat/{self.general['id']}")
+        self.page.locator(".composer textarea").wait_for()
+        side = self.page.locator("#tab-workspace")
+        self.assertEqual(side.get_attribute("data-sidebar"), "expanded")
+        self.page.keyboard.press("Control+b")
+        self.assertEqual(side.get_attribute("data-sidebar"), "rail")
+        self.page.reload()
+        self.page.locator(".composer textarea").wait_for()
+        self.assertEqual(side.get_attribute("data-sidebar"), "rail")
+        self.page.click("#sideToggle")
+        self.assertEqual(self.page.locator("#sideToggle").get_attribute("aria-expanded"), "true")
+
+        second = self.page.evaluate("""async () => (await (await fetch('/api/workspace/channels', {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({name: 'Shelf me'})})).json()).id""")
+        self.page.reload()
+        row = self.page.locator(f".side-row[data-id='{second}']")
+        row.wait_for()
+        row.locator(".side-item").focus()
+        self.page.keyboard.press("Alt+ArrowUp")
+        self.page.wait_for_function(
+            f"document.querySelectorAll('#sideList .side-row')[1]?.dataset.id === '{second}'"
+        )
+        self.page.wait_for_timeout(300)
+        order = self.page.evaluate("""async () => (await (await fetch('/api/workspace/channels'))
+            .json()).items.map(c => c.id)""")
+        self.assertEqual(order[1], second)
+        row.locator(".side-more").click()
+        self.page.get_by_role("menuitem", name="Archive").click()
+        self.page.locator(".side-group-toggle").wait_for()
+        self.assertEqual(self.page.locator(f".side-row[data-id='{second}']").count(), 0)
+        self.assertTrue(self.page.evaluate(f"""async () => (await (await fetch('/api/workspace/channels'))
+            .json()).items.find(c => c.id === {second}).archived"""))
+        self.page.click(".side-group-toggle")
+        self.page.locator(f".side-row.archived[data-id='{second}']").wait_for()
+
+        self.page.goto(self.url + "/#projects")
+        self.page.locator(".card:not(.skeleton)").first.wait_for()
+        self.page.evaluate("document.body.style.minHeight = '3000px'")
+        self.page.mouse.move(700, 500)
+        for _ in range(4):
+            self.page.mouse.wheel(0, 200)
+            self.page.wait_for_timeout(60)
+        self.page.wait_for_function("document.documentElement.dataset.chrome === 'compact'")
+        self.page.mouse.move(700, 4)
+        self.page.wait_for_function("document.documentElement.dataset.chrome === 'full'")
+        self.assertEqual(self.errors, [])
+
     def test_navigation_motion_settles_and_task_progress_tracks_completion(self):
         self.page.goto(self.url + "/#projects")
         self.page.locator(".card:not(.skeleton)").first.wait_for()

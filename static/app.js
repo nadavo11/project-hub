@@ -42,9 +42,11 @@ const hubMotion = (() => {
             if (next === last) return;
             const from = indicator.getBoundingClientRect();
             const bounds = nav.getBoundingClientRect();
+            const [lastX, , lastWidth] = last.split(':').map(Number);
             running.get(indicator)?.cancel();
             Object.assign(indicator.style, { width: `${width}px`, height: `${height}px`, transform: `translate(${x}px, ${y}px)` });
-            if (positioned) animate(indicator, [
+            // A condensing topbar only changes height; follow it directly rather than restarting motion.
+            if (positioned && (x !== lastX || width !== lastWidth)) animate(indicator, [
                 { transform: `translate(${from.left - bounds.left}px, ${from.top - bounds.top}px) scale(${from.width / width}, ${from.height / height})` },
                 { transform: `translate(${x}px, ${y}px) scale(1)` },
             ]);

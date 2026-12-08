@@ -31,12 +31,15 @@ One process (`server.py`, `ThreadingHTTPServer`) serves the static files and a J
 | POST | `create` | Create from a template (item plus children) |
 | POST | `trash/<id>/restore` | Restore a deleted item |
 | POST | `clear-completed` | Remove completed tasks of a list |
+| POST | `channels/order` | Reorder channels; body `{"ids": [...]}` must list every channel id exactly once (else 409) |
 
 Also `GET /api/health` and `GET /api/projects`, `POST /api/projects/<id>/launch`.
 
 ## Frontend
 
 `workspace.js` is a single IIFE. State `S` mirrors the snapshot; `render()` patches the DOM in place so focus and scroll survive polling. Drafts (chat text, unsent messages, note edits) are stored in `localStorage`, so a reload or an outage loses nothing. The emoji button (`withEmoji`) wraps any input/textarea; the icon square (`iconButton`) saves `icon` through the same `PATCH` flow (notes via autosave).
+
+`chrome.js` owns the adaptive chrome: the topbar condenses after a deliberate scroll down (headroom-style offset and tolerance) and restores on scroll up, near the top, when the pointer reaches the top edge, on header focus or on a view change. The workspace sidebar collapses to an icon rail with the toggle or ⌘/Ctrl+B (preference in `localStorage`); 701–1100 px windows rail automatically and open the full list as an overlay; phones keep the list/detail pattern.
 
 ## Project launcher
 

@@ -682,7 +682,9 @@ class Workspace:
 
     # field -> (type, max length); the first field of REQUIRED is mandatory on create.
     FIELDS = {
-        "channels": {"name": (str, 60), "icon": (str, 8), "project": (str, 30)},
+        "channels": {
+            "name": (str, 60), "icon": (str, 8), "project": (str, 30), "archived": (bool, 0),
+        },
         "lists": {"name": (str, 100), "icon": (str, 8), "project": (str, 30)},
         "chat": {"author": (str, 40), "text": (str, 4000), "channel": (int, 0)},
         "notes": {
@@ -971,6 +973,21 @@ class Workspace:
                     return deepcopy(item)
         return None
 
+    ORDERABLE = ("channels",)
+
+    def reorder(self, kind, ids):
+        """Rewrite a collection's display order; ids must name every current item once."""
+        if kind not in self.ORDERABLE:
+            raise ValueError("This collection cannot be reordered.")
+        if not isinstance(ids, list) or any(type(i) is not int for i in ids):
+            raise ValueError("ids must be a list of item numbers.")
+        with self._transaction():
+            items = {item["id"]: item for item in self.data[kind]}
+            if len(ids) != len(set(ids)) or set(ids) != set(items):
+                raise WorkspaceConflict("The list changed. Review the latest order and try again.")
+            self.data[kind] = [items[i] for i in ids]
+            return deepcopy(self.data[kind])
+
     def delete(self, kind, item_id):
         with self._transaction():
             item = next((i for i in self.data[kind] if i["id"] == item_id), None)
@@ -1156,6 +1173,7 @@ class Handler(BaseHTTPRequestHandler):
             files = {
                 "/": (ROOT / "static/index.html", "text/html; charset=utf-8"),
                 "/app.js": (ROOT / "static/app.js", "text/javascript; charset=utf-8"),
+                "/chrome.js": (ROOT / "static/chrome.js", "text/javascript; charset=utf-8"),
                 "/workspace.js": (
                     ROOT / "static/workspace.js",
                     "text/javascript; charset=utf-8",
@@ -1875,6 +1893,12 @@ class Handler(BaseHTTPRequestHandler):
             return True
         if kind == "clear-completed" and len(parts) == 3 and method == "POST":
             self._send(200, workspace.clear_completed(self._json_body()))
+            return True
+        if len(parts) == 4 and parts[3] == "order" and method == "POST":
+            body = self._json_body()
+            self._send(200, {"items": workspace.reorder(
+                kind, body.get("ids") if isinstance(body, dict) else None
+            )})
             return True
         if (
             kind == "trash" and len(parts) == 5 and parts[3].isdigit()

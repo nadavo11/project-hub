@@ -199,6 +199,7 @@
         if (index < 0) S[kind].push(item); else S[kind][index] = item;
     }
     function rows(view = mode) { return S[kinds[view]] || []; }
+    function firstRow() { return rows().find(row => !row.archived) ?? rows()[0]; }
     function current() { return rows().find(row => String(row.id) === String(selected[mode])); }
     function channelMessages(id) { return S.chat.filter(message => message.channel === id); }
     function atBottom(log) { return log.scrollTop + log.clientHeight >= log.scrollHeight - 48; }
@@ -252,7 +253,7 @@
             mark.className = `badge chat-alert ${top}`;
             mark.title = needs.length ? `${needs.length} chat${needs.length > 1 ? 's' : ''} need attention · ${chatLabels[top]}` : '';
         }
-        for (const [id, count] of [['badge-chat', S.channels.reduce((sum, channel) => sum + unread(channel.id), 0)], ['badge-todos', S.todos.filter(task => !task.done).length]]) {
+        for (const [id, count] of [['badge-chat', S.channels.reduce((sum, channel) => sum + (channel.archived ? 0 : unread(channel.id)), 0)], ['badge-todos', S.todos.filter(task => !task.done).length]]) {
             if ($(id)) { $(id).hidden = !count; text($(id), count > 99 ? '99+' : count); }
         }
     }
@@ -269,11 +270,11 @@
     function renderSide() {
         if (!active) return;
         const list = $('sideList');
-        if (sideMode !== mode) { list.replaceChildren(); sideRows.clear(); sideMode = mode; }
+        if (sideMode !== mode) { list.replaceChildren(); sideRows.clear(); sideMode = mode; closeMenu(); }
         $('sideSearch').hidden = false;
         $('sideSearch').placeholder = `Search ${mode === 'todos' ? 'lists and tasks' : mode}`;
         $('sideSearch').setAttribute('aria-label', $('sideSearch').placeholder);
-        text($('sideNew'), `New ${labels[mode]}`);
+        text($('sideNewLabel'), `New ${labels[mode]}`);
         if ($('sideTitle')) text($('sideTitle'), { chat: 'Channels', notes: 'Notes', todos: 'Task lists' }[mode]);
         const query = search.trim().toLowerCase();
         const matching = rows().filter(row => {
@@ -284,19 +285,25 @@
         });
         if (mode === 'notes') matching.sort((a, b) => Number(noteStates.get(b.id)?.pinned ?? b.pinned ?? false)
             - Number(noteStates.get(a.id)?.pinned ?? a.pinned ?? false));
-        if ($('sideSummary')) text($('sideSummary'), loaded ? `${matching.length} ${matching.length === 1 ? labels[mode] : mode === 'todos' ? 'task lists' : labels[mode] + 's'}` : 'Connecting…');
-        const ids = new Set(matching.map(row => String(row.id)));
+        const shelved = matching.filter(isArchived);
+        const current = matching.filter(row => !isArchived(row));
+        const showShelved = archivedOpen || !!query;
+        const visible = showShelved ? [...current, ...shelved] : current;
+        const noun = count => count === 1 ? labels[mode] : mode === 'todos' ? 'task lists' : labels[mode] + 's';
+        if ($('sideSummary')) text($('sideSummary'), loaded ? `${current.length} ${noun(current.length)}${shelved.length ? ` · ${shelved.length} archived` : ''}` : 'Connecting…');
+        const ids = new Set(visible.map(row => String(row.id)));
         for (const [id, entry] of sideRows) if (!ids.has(id)) { entry.li.remove(); sideRows.delete(id); }
         list.querySelector('.side-empty')?.remove();
         if (!matching.length) {
             list.append(el('li', 'side-sub side-empty', !loaded ? (errors.has('connection') ? 'Unable to load. Reconnecting…' : 'Loading…') : query ? 'No matches. Try another search.' : `No ${labels[mode]}s yet.`));
         }
-        for (const row of matching) {
+        for (const row of visible) {
             const id = String(row.id);
             let entry = sideRows.get(id);
             if (!entry) {
                 const view = mode;
-                const li = el('li');
+                const li = el('li', 'side-row');
+                li.dataset.id = id;
                 const item = button('', 'side-item', () => navigate(view, row.id));
                 const icon = el('span', 'side-icon', '', { 'aria-hidden': 'true' });
                 const content = el('span', 'side-text');
@@ -307,14 +314,25 @@
                 const project = el('span', 'side-project'); project.hidden = true;
                 content.append(title, project, sub);
                 item.append(icon, content, state, badge);
-                li.append(item); list.append(li);
-                entry = { li, item, icon, title, sub, badge, state, project }; sideRows.set(id, entry);
+                li.append(item);
+                let more = null;
+                if (view === 'chat') {
+                    more = button('', 'side-more', () => openMenu(row.id, more), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' });
+                    more.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg>';
+                    li.append(more);
+                }
+                list.append(li);
+                entry = { li, item, icon, title, sub, badge, state, project, more }; sideRows.set(id, entry);
             }
             const on = String(selected[mode]) === id;
             entry.item.classList.toggle('active', on);
+            entry.li.classList.toggle('archived', isArchived(row));
             if (on) entry.item.setAttribute('aria-current', 'true'); else entry.item.removeAttribute('aria-current');
             text(entry.icon, row.icon || (mode === 'chat' ? '#' : mode === 'todos' ? '✓' : '▤'));
-            text(entry.title, (mode === 'notes' ? noteStates.get(row.id)?.title : '') || row.title || row.name);
+            const name = (mode === 'notes' ? noteStates.get(row.id)?.title : '') || row.title || row.name;
+            text(entry.title, name);
+            if (entry.item.title !== name) entry.item.title = name;
+            entry.more?.setAttribute('aria-label', `Options for ${name}`);
             let sub = '';
             if (mode === 'chat') {
                 const messages = channelMessages(row.id);
@@ -338,14 +356,228 @@
             text(entry.badge, count);
             chatDot(entry.state, mode === 'chat' ? topKind((chatStates[row.id] || []).filter(item => item.kind !== 'done' || chatSeen[item.thread] !== item.job)) : '');
         }
+        const nodes = current.map(row => sideRows.get(String(row.id)).li);
+        if (shelved.length) {
+            nodes.push(archiveGroup(shelved.length, showShelved, !!query));
+            if (showShelved) nodes.push(...shelved.map(row => sideRows.get(String(row.id)).li));
+        } else shelfGroup?.li.remove();
         const focused = document.activeElement;
         const scroll = list.scrollTop;
-        matching.forEach((row, index) => {
-            const node = sideRows.get(String(row.id)).li;
+        nodes.forEach((node, index) => {
             if (list.children[index] !== node) list.insertBefore(node, list.children[index] || null);
         });
         if (focused?.isConnected && list.contains(focused) && document.activeElement !== focused) focused.focus({ preventScroll: true });
         list.scrollTop = scroll;
+    }
+
+    // Channel organisation: archive to a collapsible shelf, reorder by drag, keyboard or menu.
+    let archivedOpen = store.get('archived-open', false);
+    let shelfGroup = null, menu = null, drag = null;
+    const SETTLE = 'cubic-bezier(.32, .72, 0, 1)';
+    const motionOk = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    function isArchived(row) { return mode === 'chat' && !!row.archived; }
+    function activeChannels() { return S.channels.filter(row => !row.archived); }
+    function announce(message) { const live = $('sideAnnounce'); if (live) { live.textContent = ''; requestAnimationFrame(() => { live.textContent = message; }); } }
+    function archiveGroup(count, open, forced) {
+        if (!shelfGroup) {
+            const li = el('li', 'side-group');
+            const toggle = button('', 'side-group-toggle', () => {
+                archivedOpen = !archivedOpen; store.set('archived-open', archivedOpen); renderSide();
+            });
+            toggle.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path class="side-group-chevron" d="m9 6 6 6-6 6"/></svg>';
+            const label = el('span', 'side-group-label', 'Archived');
+            const total = el('span', 'side-group-count');
+            toggle.append(label, total);
+            li.append(toggle);
+            shelfGroup = { li, toggle, total };
+        }
+        text(shelfGroup.total, count);
+        shelfGroup.toggle.setAttribute('aria-expanded', String(open));
+        shelfGroup.toggle.setAttribute('aria-label', `Archived channels, ${count}`);
+        shelfGroup.toggle.disabled = forced;
+        return shelfGroup.li;
+    }
+    async function setChannelArchived(id, archived) {
+        const row = S.channels.find(item => item.id === id);
+        if (!row) return;
+        try {
+            upsert('channels', await api(`channels/${id}`, 'PATCH', { archived }));
+            setError(`archive:${id}`, null); render();
+            announce(archived ? `${row.name} archived.` : `${row.name} restored to channels.`);
+            if (archived) toast(`Archived #${row.name}.`, 'Undo', () => setChannelArchived(id, false));
+            else toast(`#${row.name} is back in your channels.`);
+        } catch (error) {
+            setError(`archive:${id}`, `Channel was not ${archived ? 'archived' : 'restored'}: ${error.message}`);
+            if (error.current) upsert('channels', error.current);
+        }
+    }
+    async function saveChannelOrder(activeIds) {
+        const byId = new Map(S.channels.map(row => [row.id, row]));
+        const ids = [...activeIds, ...S.channels.filter(row => row.archived).map(row => row.id)];
+        const previous = S.channels;
+        S.channels = ids.map(id => byId.get(id));
+        renderSide();
+        try {
+            S.channels = (await api('channels/order', 'POST', { ids })).items;
+            setError('order', null);
+        } catch (error) {
+            S.channels = previous;
+            setError('order', `Channel order was not saved: ${error.message}`);
+            refresh();
+        }
+        render();
+    }
+    function moveChannel(id, step) {
+        const order = activeChannels().map(row => row.id);
+        const from = order.indexOf(id), to = from + step;
+        if (from < 0 || to < 0 || to >= order.length) return;
+        order.splice(to, 0, ...order.splice(from, 1));
+        flip(() => saveChannelOrder(order));
+        announce(`${S.channels.find(row => row.id === id)?.name} moved to position ${to + 1} of ${order.length}.`);
+    }
+    // Animate rows from where they are on screen to where the new order puts them.
+    function flip(change, lifted) {
+        const before = new Map([...sideRows.values()].map(entry => [entry.li, entry.li.getBoundingClientRect().top]));
+        change();
+        if (!motionOk()) return;
+        for (const [li, top] of before) {
+            const delta = top - li.getBoundingClientRect().top;
+            if (!li.isConnected || (!delta && li !== lifted)) continue;
+            const frames = li === lifted
+                ? [{ transform: `translateY(${delta}px) scale(1.02)` }, { transform: 'none' }]
+                : [{ transform: `translateY(${delta}px)` }, { transform: 'none' }];
+            li.animate(frames, { duration: 320, easing: SETTLE });
+        }
+    }
+    function rubberband(overshoot, dimension = 80) {
+        return Math.sign(overshoot) * (Math.abs(overshoot) * dimension * .55) / (dimension + .55 * Math.abs(overshoot));
+    }
+    // Mouse and pen drag 1:1 with the pointer after a small threshold; touch uses the row menu.
+    function startDrag(event) {
+        if (event.button !== 0 || event.pointerType === 'touch' || mode !== 'chat' || search.trim()) return;
+        const item = event.target.closest('.side-item');
+        const li = item?.parentElement;
+        const row = li && S.channels.find(entry => String(entry.id) === li.dataset.id);
+        if (!row || row.archived) return;
+        const list = $('sideList');
+        drag = { li, id: row.id, list, startY: event.clientY, scroll0: list.scrollTop, pointerId: event.pointerId, live: false };
+        window.addEventListener('pointermove', moveDrag);
+        window.addEventListener('pointerup', endDrag);
+        window.addEventListener('pointercancel', endDrag);
+    }
+    function liftDrag() {
+        const { li, list } = drag;
+        const lis = activeChannels().map(row => sideRows.get(String(row.id))?.li).filter(Boolean);
+        drag.slots = lis.map(node => { const box = node.getBoundingClientRect(); return { li: node, top: box.top + list.scrollTop, height: box.height }; });
+        drag.from = lis.indexOf(li);
+        if (drag.from < 0) { drag = null; return false; }
+        const own = drag.slots[drag.from];
+        const next = drag.slots[drag.from + 1] || drag.slots[drag.from - 1];
+        drag.step = next ? Math.abs(next.top - own.top) : own.height;
+        drag.to = drag.from;
+        drag.live = true;
+        li.setPointerCapture(drag.pointerId);
+        li.classList.add('dragging');
+        list.classList.add('reordering');
+        closeMenu();
+        return true;
+    }
+    function moveDrag(event) {
+        if (!drag || event.pointerId !== drag.pointerId) return;
+        const pointerDy = event.clientY - drag.startY;
+        if (!drag.live && (Math.abs(pointerDy) < 6 || !liftDrag())) return;
+        const { list, slots, from, li } = drag;
+        const bounds = list.getBoundingClientRect();
+        if (event.clientY < bounds.top + 28) list.scrollTop -= 8;
+        else if (event.clientY > bounds.bottom - 28) list.scrollTop += 8;
+        let dy = pointerDy + list.scrollTop - drag.scroll0;
+        const min = slots[0].top - slots[from].top, max = slots[slots.length - 1].top - slots[from].top;
+        if (dy < min) dy = min + rubberband(dy - min); else if (dy > max) dy = max + rubberband(dy - max);
+        li.style.transform = `translateY(${dy}px) scale(1.02)`;
+        const center = slots[from].top + slots[from].height / 2 + dy;
+        let to = from;
+        slots.forEach((slot, index) => {
+            const middle = slot.top + slot.height / 2;
+            if (index > from && center > middle) to = index;
+            if (index < from && center < middle && to >= from) to = index;
+        });
+        if (to !== drag.to) {
+            drag.to = to;
+            slots.forEach((slot, index) => {
+                if (index === from) return;
+                const shift = index > from && index <= to ? -drag.step : index < from && index >= to ? drag.step : 0;
+                slot.li.style.transform = shift ? `translateY(${shift}px)` : '';
+            });
+        }
+    }
+    function endDrag(event) {
+        if (!drag || (event.pointerId !== undefined && event.pointerId !== drag.pointerId)) return;
+        window.removeEventListener('pointermove', moveDrag);
+        window.removeEventListener('pointerup', endDrag);
+        window.removeEventListener('pointercancel', endDrag);
+        const state = drag; drag = null;
+        if (!state.live) return;
+        // The click that ends a drag must not also open the channel.
+        const swallow = click => { click.stopPropagation(); click.preventDefault(); };
+        window.addEventListener('click', swallow, { capture: true, once: true });
+        setTimeout(() => window.removeEventListener('click', swallow, true), 0);
+        const order = state.slots.map(slot => Number(slot.li.dataset.id));
+        const commit = event.type === 'pointerup' && state.to !== state.from;
+        if (commit) order.splice(state.to, 0, ...order.splice(state.from, 1));
+        flip(() => {
+            state.list.classList.remove('reordering');
+            state.li.classList.remove('dragging');
+            for (const slot of state.slots) slot.li.style.transform = '';
+            if (commit) saveChannelOrder(order);
+        }, state.li);
+        if (commit) announce(`${S.channels.find(row => row.id === state.id)?.name} moved to position ${state.to + 1} of ${order.length}.`);
+    }
+    function closeMenu(restoreFocus) {
+        if (!menu) return;
+        const { node, anchor } = menu; menu = null;
+        node.remove(); anchor?.setAttribute('aria-expanded', 'false');
+        document.removeEventListener('pointerdown', menuOutside, true);
+        if (restoreFocus && anchor?.isConnected) anchor.focus({ preventScroll: true });
+    }
+    function menuOutside(event) { if (menu && !menu.node.contains(event.target) && !menu.anchor?.contains(event.target)) closeMenu(); }
+    function openMenu(id, anchor, point) {
+        const again = menu?.anchor === anchor && !point;
+        closeMenu();
+        const row = S.channels.find(item => item.id === id);
+        if (again || !row) return;
+        const order = activeChannels().map(item => item.id), index = order.indexOf(id);
+        const node = el('div', 'side-menu', undefined, { role: 'menu', 'aria-label': `${row.name} options` });
+        const actions = [
+            ['Move up', () => moveChannel(id, -1), row.archived || index <= 0],
+            ['Move down', () => moveChannel(id, 1), row.archived || index >= order.length - 1],
+            [row.archived ? 'Unarchive' : 'Archive', () => setChannelArchived(id, !row.archived), false],
+        ];
+        for (const [label, action, disabled] of actions) {
+            const item = button(label, 'side-menu-item', () => { closeMenu(true); action(); }, { role: 'menuitem' });
+            item.disabled = disabled;
+            node.append(item);
+        }
+        node.addEventListener('keydown', event => {
+            const items = [...node.querySelectorAll('.side-menu-item:not(:disabled)')];
+            const at = items.indexOf(document.activeElement);
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                items[(at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+            } else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMenu(true); }
+            else if (event.key === 'Tab') closeMenu();
+        });
+        document.body.append(node);
+        const box = point ? { left: point.x, right: point.x, top: point.y, bottom: point.y } : anchor.getBoundingClientRect();
+        const width = node.offsetWidth, height = node.offsetHeight;
+        const left = Math.max(8, Math.min(point ? box.left : box.right - width, innerWidth - width - 8));
+        const below = box.bottom + 6 + height < innerHeight;
+        node.style.left = `${left}px`;
+        node.style.top = `${below ? box.bottom + 6 : Math.max(8, box.top - height - 6)}px`;
+        node.style.transformOrigin = `${point ? 'left' : 'right'} ${below ? 'top' : 'bottom'}`;
+        anchor?.setAttribute('aria-expanded', 'true');
+        menu = { node, anchor };
+        document.addEventListener('pointerdown', menuOutside, true);
+        node.querySelector('.side-menu-item:not(:disabled)')?.focus({ preventScroll: true });
     }
     function detail(on) { $('tab-workspace').dataset.detail = String(on); }
     function routeHash(view, id) { return '#' + (view === 'todos' ? 'tasks' : view) + (id == null ? '' : '/' + encodeURIComponent(id)); }
@@ -370,7 +602,7 @@
             store.set('mode', mode);
             if (raw !== undefined) { try { selected[mode] = decodeURIComponent(raw); } catch { selected[mode] = raw; } }
             else if (history.state?.workspaceSelection && Object.hasOwn(history.state.workspaceSelection, mode)) selected[mode] = history.state.workspaceSelection[mode];
-            else if (loaded && !current()) selected[mode] = rows()[0]?.id ?? null;
+            else if (loaded && !current()) selected[mode] = firstRow()?.id ?? null;
             store.set('sel', selected);
         }
         document.documentElement.dataset.view = view;
@@ -422,9 +654,15 @@
             if (mode === 'notes') updateNote(row);
             else {
                 if (document.activeElement !== pane.title && !pane.title.dataset.unsaved) pane.title.value = row.name;
-                if (mode === 'chat') updateChat(); else updateTasks();
+                if (mode === 'chat') { syncArchived(row); updateChat(); } else updateTasks();
             }
         }
+    }
+    function syncArchived(row) {
+        const archived = !!row.archived;
+        pane.shelf.hidden = !archived;
+        text(pane.archive, archived ? 'Unarchive' : 'Archive');
+        pane.archive.setAttribute('aria-label', `${archived ? 'Unarchive' : 'Archive'} channel ${row.name}`);
     }
     function header(row, view) {
         const head = el('div', 'pane-head');
@@ -477,8 +715,15 @@
                 } finally { title.disabled = false; }
             });
         }
-        head.append(button('Save as template', 'link-btn', () => saveAsTemplate(view, row.id)),
-            button('Delete', 'icon-btn danger', () => confirmDelete(view, row.id), { 'aria-label': `Delete ${labels[view]}` }));
+        head.append(button('Save as template', 'link-btn', () => saveAsTemplate(view, row.id)));
+        if (view === 'chat') {
+            pane.archive = button('Archive', 'link-btn pane-archive', () => {
+                const latest = S.channels.find(item => item.id === row.id);
+                if (latest) setChannelArchived(row.id, !latest.archived);
+            });
+            head.append(pane.archive);
+        }
+        head.append(button('Delete', 'icon-btn danger', () => confirmDelete(view, row.id), { 'aria-label': `Delete ${labels[view]}` }));
         return head;
     }
     async function refresh() {
@@ -508,7 +753,7 @@
             loaded = true;
             setError('connection', null);
             if (active && !location.hash.includes('/') && !current()) {
-                selected[mode] = rows()[0]?.id ?? null;
+                selected[mode] = firstRow()?.id ?? null;
                 store.set('sel', selected);
             }
             render();
@@ -782,7 +1027,11 @@
         log.addEventListener('scroll', () => { if (atBottom(log)) { jump.hidden = true; markSeen(channel.id); } });
         const shared = el('section', 'shared-chat-panel', undefined, { id: 'sharedChatPanel', role: 'tabpanel', 'aria-labelledby': 'sharedChatTab' });
         shared.append(log, jump, pending, composer, el('div', 'hint', 'Shared conversation · Enter to send · Shift+Enter for a new line'));
-        main.append(head, shared);
+        const shelf = el('div', 'archived-banner', undefined, { role: 'status' });
+        shelf.append(el('span', '', 'This channel is archived. It stays readable but is hidden from your channel list.'),
+            button('Unarchive', 'btn btn-sm', () => setChannelArchived(channel.id, false)));
+        pane.shelf = shelf;
+        main.append(head, shelf, shared);
         hubAgents.mount(main, channel);
     }
     async function sendMessage(channel, entry) {
@@ -1235,6 +1484,20 @@
         $('sideTemplates')?.addEventListener('click', () => openTemplates(mode));
         $('workspaceTrash')?.addEventListener('click', openTrash);
         $('sideSearch').addEventListener('input', event => { search = event.target.value; renderSide(); });
+        const list = $('sideList');
+        list.addEventListener('pointerdown', startDrag);
+        list.addEventListener('contextmenu', event => {
+            const li = event.target.closest('.side-row');
+            if (mode !== 'chat' || !li) return;
+            event.preventDefault();
+            openMenu(Number(li.dataset.id), li.querySelector('.side-more'), { x: event.clientX, y: event.clientY });
+        });
+        list.addEventListener('keydown', event => {
+            const li = event.target.closest('.side-item') && event.target.closest('.side-row');
+            if (!li || mode !== 'chat' || !event.altKey || search.trim() || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+            event.preventDefault();
+            moveChannel(Number(li.dataset.id), event.key === 'ArrowUp' ? -1 : 1);
+        });
         $('modalClose').addEventListener('click', closeDialog);
         $('modal').addEventListener('close', () => {
             modalVersion++;
