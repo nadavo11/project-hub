@@ -61,7 +61,7 @@ The workspace itself (chat, notes, tasks, issues, launcher) needs no agent at al
 
 ## Features
 
-- **Chat** – channels with drafts, an outbox that survives reloads, unread badges. Reorder channels by drag, ⋯ menu or Alt+↑/↓; archive channels into a collapsible Archived group (undoable); collapse the sidebar to a rail with ⌘/Ctrl+B. Agent and user messages render markdown (`**bold**`, `# headings`, lists, code, links) and math (`$E=mc^2$`, `$$\frac{a}{b}$$`).
+- **Chat** – channels with drafts, an outbox that survives reloads, unread badges. Reorder channels by drag, ⋯ menu or Alt+↑/↓; archive channels into a collapsible Archived group (undoable); collapse the sidebar to a rail with ⌘/Ctrl+B. The topbar and chat bars slim down while you read history and unfold on hover. Agent and user messages render markdown (`**bold**`, `# headings`, lists, code, links) and math (`$E=mc^2$`, `$$\frac{a}{b}$$`).
 - **Notes** – markdown with preview, autosave, conflict detection so two people never silently overwrite each other.
 - **Tasks** – lists with progress, priority stars, undo and clear-completed.
 - **Issues** – report bugs, features, tasks and questions; triage with status, priority, assignee, labels and due dates; discuss in markdown comments; follow an activity history through to done. List and board views, search, filters and sorting. Stored in `data/issues.json`.
