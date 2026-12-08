@@ -46,19 +46,37 @@ const hubChrome = (() => {
     // the tab row and unfold while the pointer is over the bars (or focus/menus are inside).
     const BARS = '#wsMain > .pane-head, #wsMain .chat-modes, #wsMain .agent-sessionbar';
     const PEEK_IN_MS = 90, PEEK_OUT_MS = 380;
-    let peekTimer = 0, hovering = false;
+    let peekTimer = 0, hovering = false, keyboardDriven = false;
     function barsBusy() {
-        const busy = document.querySelector('#wsMain > .pane-head details[open], .emoji-pop:not([hidden])');
-        return Boolean(busy) || Boolean(document.activeElement?.closest?.(BARS));
+        const busy = document.querySelector('.emoji-pop:not([hidden])');
+        // A field being edited or keyboard navigation holds the sheet open; a clicked button does not.
+        const focused = document.activeElement;
+        if (busy) return true;
+        if (!focused?.closest?.(BARS)) return false;
+        return focused.matches('input:not([type="checkbox"], [type="radio"], [type="button"]), textarea, [contenteditable]')
+            || keyboardDriven;
+    }
+    // The sheet floats below the tab row, its settings half below the header half.
+    function measureBars() {
+        const main = document.getElementById('wsMain');
+        const modes = main?.querySelector(':scope > .chat-modes'), head = main?.querySelector(':scope > .pane-head');
+        if (!modes || !head) return;
+        main.style.setProperty('--chat-modes-b', `${modes.offsetTop + modes.offsetHeight}px`);
+        main.style.setProperty('--chat-head-h', `${head.offsetHeight}px`);
     }
     function setPeek(on) {
         clearTimeout(peekTimer);
+        if (on) measureBars();
         peekTimer = setTimeout(() => {
             const next = on || barsBusy() ? 'peek' : 'rest';
-            if (root.dataset.chatBars !== next) root.dataset.chatBars = next;
+            if (root.dataset.chatBars === next) return;
+            root.dataset.chatBars = next;
+            // Menus fold away with the sheet that holds them.
+            if (next === 'rest') document.querySelectorAll('#wsMain > .pane-head details[open]').forEach(menu => { menu.open = false; });
         }, on ? PEEK_IN_MS : PEEK_OUT_MS);
     }
     function onPointerMove(event) {
+        keyboardDriven = false;
         if (!finePointer.matches || root.dataset.view !== 'chat') return;
         const over = Boolean(event.target.closest?.(`${BARS}, .emoji-pop`));
         if (over !== hovering) { hovering = over; setPeek(over); }
@@ -115,9 +133,10 @@ const hubChrome = (() => {
         document.querySelector('.header')?.addEventListener('focusin', () => setCompact(false));
         root.dataset.chatBars = 'rest';
         document.addEventListener('pointermove', onPointerMove, { passive: true });
+        document.addEventListener('keydown', () => { keyboardDriven = true; }, { capture: true });
         document.addEventListener('focusin', () => { if (barsBusy()) setPeek(true); });
+        addEventListener('resize', measureBars, { passive: true });
         document.addEventListener('focusout', () => { if (!hovering) setPeek(false); });
-        document.addEventListener('toggle', () => { if (!hovering) setPeek(false); }, true);
         document.documentElement.addEventListener('pointerleave', () => { hovering = false; setPeek(false); });
         new MutationObserver(() => setCompact(false)).observe(root, { attributes: true, attributeFilter: ['data-view'] });
 

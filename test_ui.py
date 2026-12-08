@@ -49,11 +49,16 @@ class FixtureLauncher:
         ]
 
 
-# Chat bars unfold on hover; tests that drive their controls directly keep them unfolded.
-PIN_CHAT_BARS = """document.addEventListener('DOMContentLoaded', () => new MutationObserver(() => {
-    const root = document.documentElement;
-    if (!window.hubHoverBars && root.dataset.chatBars === 'rest') root.dataset.chatBars = 'peek';
-}).observe(document.documentElement, {attributes: true, attributeFilter: ['data-chat-bars']}));"""
+# Chat bars float as a hover sheet over the conversation; tests that drive their controls
+# directly lay them out in flow instead, so the sheet neither hides nor covers anything.
+PIN_CHAT_BARS = """document.addEventListener('DOMContentLoaded', () => {
+    if (window.hubHoverBars) return;
+    const style = document.createElement('style');
+    style.textContent = `#wsMain > .pane-head, #wsMain .agent-sessionbar { position: static !important;
+        opacity: 1 !important; transform: none !important; pointer-events: auto !important; transition: none !important; }
+        #wsMain > .chat-modes { z-index: auto !important; }`;
+    document.head.append(style);
+});"""
 
 
 @unittest.skipIf(sync_playwright is None, "Install Playwright to run browser regressions.")
@@ -450,15 +455,20 @@ class WorkspaceBrowserTests(unittest.TestCase):
         self.page.add_init_script("window.hubHoverBars = true")
         self.page.goto(f"{self.url}/#chat/{self.general['id']}")
         self.page.locator(".composer textarea").wait_for()
-        title = self.page.locator("#wsMain > .pane-head input.pane-title")
-        title.wait_for(state="hidden")
+        head = self.page.locator("#wsMain > .pane-head")
+        self.page.wait_for_timeout(400)
+        log_top = self.page.locator(".chat-log").bounding_box()["y"]
+        shown = "(node) => getComputedStyle(node).opacity === '1' && getComputedStyle(node).pointerEvents !== 'none'"
+        self.assertFalse(head.evaluate(shown))
         self.page.locator(".chat-modes").hover()
-        title.wait_for(state="visible")
-        title.hover()
+        self.wait_until(lambda: head.evaluate(shown))
+        head.locator("input.pane-title").hover()
         self.page.wait_for_timeout(500)
-        self.assertTrue(title.is_visible())
+        self.assertTrue(head.evaluate(shown))
+        # The sheet floats over the conversation instead of pushing it down.
+        self.assertEqual(self.page.locator(".chat-log").bounding_box()["y"], log_top)
         self.page.mouse.move(700, 800)
-        title.wait_for(state="hidden")
+        self.wait_until(lambda: not head.evaluate(shown))
         self.assertEqual(self.errors, [])
 
     def test_navigation_motion_settles_and_task_progress_tracks_completion(self):
