@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en" data-view="chat">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="dark">
+    <meta name="robots" content="noindex">
+    <title>Project Hub · reply preview</title>
+    <!-- Served at /preview by server.py / hub_preview.py: the marker below is replaced with the stylesheets and
+         renderer scripts of index.html (app-only scripts excluded), so the preview always uses the chat renderer. -->
+    <!-- hub:assets -->
+    <style>
+        html[data-view], html[data-view] body { height: auto; min-height: 100%; overflow: auto; }
+        body.hub-preview { margin: 0; padding: 24px; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 15px; }
+        .preview-stage { width: var(--preview-width, 760px); max-width: 100%; }
+        .preview-stage .agent-message { max-width: none; margin: 0; animation: none; }
+        .preview-stage .msg-body { flex: 1; }
+        .preview-stage .msg-text { min-height: 24px; }
+        .preview-empty { color: var(--muted); font-style: italic; }
+    </style>
+</head>
+<body class="hub-preview">
+    <main class="preview-stage" aria-label="Reply preview">
+        <article class="agent-message assistant" id="previewMessage">
+            <div class="msg-body">
+                <div class="msg-author">Agent · preview</div>
+                <div class="msg-text" id="previewText"><p class="preview-empty">Call window.hubPreview(markdown) or postMessage {type: 'hub-preview', markdown}.</p></div>
+            </div>
+        </article>
+    </main>
+    <script>
+    (() => {
+        const stage = document.getElementById('previewText');
+        const width = Number(new URLSearchParams(location.search).get('width'));
+        if (width >= 280 && width <= 1600) document.documentElement.style.setProperty('--preview-width', `${width}px`);
+        let lastMutation = performance.now();
+        new MutationObserver(() => { lastMutation = performance.now(); })
+            .observe(stage, { subtree: true, childList: true, attributes: true, characterData: true });
+
+        const text = (node) => (node?.textContent || '').replace(/\s+/g, ' ').trim();
+        // State of one hub-rich host: the render-state attribute when the renderer sets it, else inferred from the DOM.
+        function stateOf(host) {
+            const attr = host.getAttribute('data-render-state');
+            const warnings = [...host.querySelectorAll('img')]
+                .filter(img => img.complete && img.naturalWidth === 0 && img.getAttribute('src'))
+                .map(img => `image failed to load: ${img.getAttribute('src').slice(0, 160)}`);
+            if (attr) return { state: attr, error: host.getAttribute('data-render-error') || '', source: 'attribute', warnings };
+            const card = host.querySelector('.rich-error');
+            if (card) {
+                const items = [...card.querySelectorAll('.rich-error-list li')].map(text).filter(Boolean);
+                return { state: 'error', error: items.join('; ') || text(card).slice(0, 300), source: 'dom', warnings };
+            }
+            if (host.classList.contains('rich-pending') || host.querySelector('.rich-skeleton')) return { state: 'pending', error: '', source: 'dom', warnings };
+            if (host.dataset.type === 'mermaid' && host.querySelector('.rich-notice')) {
+                return { state: 'error', error: text(host.querySelector('.rich-notice')), source: 'dom', warnings };
+            }
+            return { state: 'unknown', error: '', source: 'dom', warnings };
+        }
+        const hosts = () => [...stage.querySelectorAll('hub-rich, .rich-host')].filter(h => !h.parentElement.closest('hub-rich, .rich-host'));
+        function snapshot() {
+            return hosts().map((host, index) => {
+                const box = host.getBoundingClientRect();
+                return { index, type: host.dataset.type || host.getAttribute('data-type') || host.tagName.toLowerCase(), ...stateOf(host),
+                         width: Math.round(box.width), height: Math.round(box.height) };
+            });
+        }
+        const busyImages = () => [...stage.querySelectorAll('img')].some(img => !img.complete && img.loading !== 'lazy');
+        // Settled when no host is pending, images finished and the DOM has been quiet for 400 ms (or on timeout).
+        async function settle(timeoutMs) {
+            const start = performance.now();
+            const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+            try { await Promise.race([document.fonts.ready, sleep(1500)]); } catch { /* fonts are optional */ }
+            for (;;) {
+                const now = performance.now();
+                const list = snapshot();
+                const pending = list.some(c => c.state === 'pending');
+                if (!pending && !busyImages() && now - lastMutation >= 400 && now - start >= 300) return { list, timedOut: false };
+                if (now - start >= timeoutMs) return { list, timedOut: true };
+                await sleep(100);
+            }
+        }
+        async function hubPreview(markdown, options = {}) {
+            const started = performance.now();
+            if (options.width) document.documentElement.style.setProperty('--preview-width', `${options.width}px`);
+            if (typeof hubMarkdown === 'undefined') throw new Error('markdown.js did not load');
+            stage.replaceChildren(hubMarkdown.render(String(markdown ?? ''), { thread: options.thread ?? null, streaming: false }));
+            lastMutation = performance.now();
+            const { list, timedOut } = await settle(options.timeoutMs || 15000);
+            if (timedOut) list.forEach(c => { if (c.state === 'pending') c.error = c.error || `still pending after ${Math.round((options.timeoutMs || 15000) / 1000)} s`; });
+            return { components: list, timed_out: timedOut, missing_assets: [...(window.hubPreviewMissingAssets || [])], elapsed_ms: Math.round(performance.now() - started),
+                     renderers: [...document.scripts].map(s => s.getAttribute('src')).filter(Boolean) };
+        }
+        window.hubPreview = hubPreview;
+        window.addEventListener('message', async (event) => {
+            const data = event.data;
+            if (event.origin !== location.origin || !data || data.type !== 'hub-preview') return;
+            let reply;
+            try { reply = { type: 'hub-preview-result', id: data.id, report: await hubPreview(data.markdown, data.options || {}) }; }
+            catch (error) { reply = { type: 'hub-preview-result', id: data.id, error: String(error?.message || error) }; }
+            event.source?.postMessage(reply, event.origin);
+        });
+    })();
+    </script>
+</body>
+</html>
