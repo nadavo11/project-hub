@@ -184,15 +184,17 @@ def main():
         tools = [{"kind": e["kind"], "text": (e.get("text") or "")[:200]} for e in view["events"]
                  if e["job"] == job["id"] and e["kind"] in ("tool", "permission")]
         workflow = [e["data"] for e in view["events"] if e["kind"] == "workflow" and e["job"] == job["id"]]
+        changed = changes(repos[task])
         hidden = subprocess.run([sys.executable, str(HERE / "hidden_checks.py"), str(repos[task]), task],
-                                capture_output=True, text=True, timeout=900)
+                                capture_output=True, text=True, timeout=900,
+                                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
         try:
             checks = json.loads(hidden.stdout)
         except ValueError:
             checks = {"error": hidden.stderr[-2000:]}
         row = {"id": task, "arm": args.arm, "status": status, "error": error, "seconds": seconds, "usage": usage,
                "stats": stats.get(job["id"], {}), "state_after": view["thread"].get("workflow_state"),
-               "workflow_events": workflow, "changes": changes(repos[task]), "hidden": checks,
+               "workflow_events": workflow, "changes": changed, "hidden": checks,
                "tool_events": len(tools), "reply": reply}
         with lock:
             out.write(json.dumps(row, ensure_ascii=False) + "\n")
