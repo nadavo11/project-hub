@@ -99,7 +99,9 @@ figure for results; anything schematic carries `vi.badge(..., "illustrative · �
   - `artifact` (sandboxed iframe) for HTML players and explorers. It has no network access, so inline every
     asset as a data URI. MP4 plays inside the HTML player; a GIF can go in `images`.
 - **Log:** put the PNG under `data/log-assets/<project>/` and reference it as
-  `{"format": "image", "path": "…"}` in `diagrams`. A new figure **revises** an existing entry
+  `{"format": "image", "path": "…"}` in `diagrams`. Asset paths must match `[A-Za-z0-9._-]` per segment, so
+  `name@1100.png` is refused (404). Copy previews as `name_1100.png`. An entry takes at most 6 `diagrams`
+  and a 1500-character `summary`. A new figure **revises** an existing entry
   (`"number": N`); it does not get a node of its own.
 - **Files:** keep `make_*.py`, the SVG (editable), PNG (preview), PDF (print), and MP4/GIF/HTML (motion) in
   the project's `figures/` folder or next to the report.

@@ -41,9 +41,11 @@ from blueprint import Blueprint     # or overlay / bauhaus / isometric / flatvec
 pal = vi.palette("blueprint")
 ...                                  # draw, then save PNG
 vi.badge(png, "illustrative · errors computed")
-vi.previews(png)                     # png@1100, png@400
+vi.previews(png)                     # png@1100, png@400 (local viewing only)
 vi.stages_gif(stages_dir, gif)       # optional draw-on GIF + MP4
 ```
+
+To show a preview in chat or the Log via `log-asset:`, copy it as `name_1100.png`: the hub refuses `@` in asset paths.
 
 Each `examples/illustration/<style>/STYLE.md` holds the exact preset parameters, an API cheat-sheet and the
 style's failure checklist (adapted from upstream SKILL.md, plus what we found). Start from that example's script.
