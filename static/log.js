@@ -501,6 +501,7 @@
         const t = title.toLowerCase();
         if (!t) return 'preamble';
         if (/^appendix\b/.test(t)) return 'appendix';
+        if (/^(showcase|gallery|at a glance)\b/.test(t)) return 'showcase';
         if (/methodolog|protocol|setup|experimental design|evaluation design/.test(t)) return 'methodology';
         if (/motivation|context|background|question|hypothes|why/.test(t)) return 'context';
         if (/conclusion|verdict|next step|outlook/.test(t)) return 'conclusion';
@@ -689,6 +690,8 @@
         const parts = splitBody(entry.body);
         const narrative = slot => parts.filter(part => part.slot === slot).map(part => section(part.title || 'Report', markdown(part.text)));
         doc.append(...narrative('context'));
+        // Live visual evidence leads the report, before the contract and mechanism.
+        doc.append(...narrative('showcase'));
         if (Object.keys(entry.contract || {}).length) doc.append(section('Method contract', renderContract(entry.contract)));
         const blockIds = new Set(entry.blocks.map(b => b.id));
         const flags = new Map();

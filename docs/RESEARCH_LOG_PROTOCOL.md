@@ -77,6 +77,9 @@ implies for the research. A reader must grasp the significance without reading f
 Why this work exists: the problem, the relevant previous findings, the hypothesis and the expected
 contribution. Link the entries it depends on (`parents`, and `log#N` in the text).
 
+A `## Showcase…` (or `## Gallery…`, `## At a glance…`) section is shown right after Motivation,
+before the contract: use it for the live visual evidence a reader should see first.
+
 ### C. Method contract → `contract` (mandatory for methods and interventions)
 Define **inputs, outputs and success criteria before the mechanism**.
 

@@ -852,6 +852,17 @@ class WorkspaceBrowserTests(unittest.TestCase):
         appendices.first.locator("summary").click()
         self.assertEqual(appendices.first.locator(".log-appendix-body strong").text_content(), "hits")
 
+    def test_log_showcase_leads_the_report(self):
+        entry = self.server.log.create({"title": "Rich components", "kind": "method", "actor": "seed",
+                                        "contract": {"inputs": ["JSON block"]},
+                                        "results": [{"title": "Checks", "columns": ["Check"], "rows": [["ok"]]}],
+                                        "body": "## Motivation\nWhy.\n\n## Conclusion\nDone.\n\n## Showcase: what was added\nLive."})
+        self.page.goto(f"{self.url}/#log/{entry['number']}")
+        report = self.page.locator(".log-report")
+        report.locator('.log-section[data-section="Conclusion"]').wait_for()
+        sections = report.locator(".log-doc > .log-section").evaluate_all("nodes => nodes.map(n => n.dataset.section)")
+        self.assertEqual(sections[:3], ["Motivation", "Showcase: what was added", "Method contract"])
+
     def test_log_mobile_report_fits_and_operator_can_edit(self):
         entry = self.server.log.create({"title": "Mobile entry", "kind": "finding", "actor": "seed", "summary": "Short"})
         self.page.set_viewport_size({"width": 390, "height": 844})
