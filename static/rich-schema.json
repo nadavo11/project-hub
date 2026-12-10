@@ -15,7 +15,7 @@
     "json_shapes": ["[{record}, ...]", "{\"columns\": [...], \"rows\": [[...], ...]}", "{\"data\": [{record}, ...]}"]
   },
   "fences": {
-    "mermaid": "Mermaid flowchart/graph (LR, RL, TB, TD, BT) with node shapes, labelled/dotted/thick edges, '&' fan-out and :::intervene markers. Other Mermaid diagram types show their source with a note."
+    "mermaid": "Mermaid flowchart/graph (LR, RL, TB, TD, BT) with node shapes, labelled/dotted/thick edges, '&' fan-out and :::intervene markers. All other Mermaid 11 diagram types (sequence, state, gantt, class, ER, pie, mindmap, timeline, …) render via vendored Mermaid, loaded on first use (strict security, no HTML labels, shown as an image); the source stays available."
   },
   "definitions": {
     "block": {
