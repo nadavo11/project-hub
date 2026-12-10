@@ -19,6 +19,8 @@ Environment=HUB_AGENT_WORKERS=3
 Environment=HUB_AGENT_BACKEND=@BACKEND@
 Environment=HUB_AGENT_CWD=@HOME@
 Environment=PATH=@HOME@/.local/bin:@HOME@/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HUB_WORKFLOW_ROUTER=@WORKFLOW@
+Environment=HUB_WORKFLOW_GUARD=@GUARD@
 
 [Install]
 WantedBy=default.target

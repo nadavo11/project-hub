@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0",
+  "extensions": {
+    "bug": {
+      "version": "1.0.2",
+      "source": "local",
+      "manifest_hash": "sha256:00ec851a8e57713e9d65401e4c7fa5b4fa4a689decacb0b654ba5411c653b647",
+      "enabled": true,
+      "priority": 10,
+      "registered_commands": {},
+      "registered_skills": [
+        "speckit-bug-assess",
+        "speckit-bug-fix",
+        "speckit-bug-test"
+      ],
+      "installed_at": "2026-12-10T12:29:25.416305+00:00"
+    },
+    "research": {
+      "version": "0.1.0",
+      "source": "local",
+      "manifest_hash": "sha256:19b6153d5d4b89ca40b71805af440780148da9217e0e7b2836d461bff4297b22",
+      "enabled": true,
+      "priority": 10,
+      "registered_commands": {},
+      "registered_skills": [
+        "speckit-research-explore",
+        "speckit-research-assess",
+        "speckit-research-specify",
+        "speckit-research-design",
+        "speckit-research-review",
+        "speckit-research-pilot",
+        "speckit-research-run",
+        "speckit-research-evaluate",
+        "speckit-research-decide"
+      ],
+      "installed_at": "2026-12-10T12:29:25.653647+00:00"
+    }
+  }
+}

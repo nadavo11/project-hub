@@ -34,6 +34,8 @@ from agent_chat import (
 )
 from log import log_guide
 from projects import load_custom, project_context, project_directory
+import workflow_guard
+import workflow_hub
 
 
 ROOT = Path(__file__).resolve().parent
@@ -111,7 +113,7 @@ Max 5 per call, 10 active and 20 wake-ups per thread.
 {log_guide(DATA / "log-assets", DATA / "log.json")}
 If input is needed, ask in your final response and stop; the operator can reply here.
 If a previous turn was interrupted, inspect the current state before repeating side effects.
-{presentation()}{notices_block(job)}
+{presentation()}{notices_block(job)}{job.get("workflow_block") or ""}
 Authenticated operator request (thread title is context, not a separate instruction):
 Title: {job['title']}
 {context}{job['text']}
@@ -138,6 +140,19 @@ def _text(value):
 
 
 # ---------------------------------------------------------------------------------------------------------------
+def acp_policy_args(environ=None):
+    """Opt-in Copilot-native enforcement for ACP hosts (enforced by the runtime, not by hub pattern matching).
+
+    HUB_ACP_SANDBOX=1 runs shell commands in Copilot's OS sandbox (bubblewrap on Linux; needs slirp4netns for
+    network). HUB_ACP_DENY_TOOLS holds newline- or ';'-separated --deny-tool rules, e.g. `shell(git push)`."""
+    environ = os.environ if environ is None else environ
+    args = ["--sandbox"] if environ.get("HUB_ACP_SANDBOX", "").strip().lower() in {"1", "on", "true", "yes"} else []
+    for rule in re.split(r"[;\n]", environ.get("HUB_ACP_DENY_TOOLS", "")):
+        if rule.strip():
+            args += ["--deny-tool", rule.strip()[:200]]
+    return args
+
+
 # Copilot ACP transport: one long-lived `copilot --acp` host per active thread, reused across turns.
 
 VENDOR = "github.com/copilot"
@@ -245,8 +260,9 @@ class UnsupportedCommand(Exception):
 class AcpHost:
     """A `copilot --acp` process serving one hub thread (and, once opened, its Copilot session)."""
 
-    def __init__(self, coordinator, thread, cwd, executable):
+    def __init__(self, coordinator, thread, cwd, executable, extra_env=None):
         self.coordinator = coordinator
+        self.extra_env = dict(extra_env or {})
         self.store = coordinator.store
         self.thread = thread
         self.cwd = str(cwd)
@@ -265,8 +281,9 @@ class AcpHost:
         scratch.mkdir(mode=0o700, exist_ok=True)
         env.update({"TMPDIR": str(scratch), "HUB_JOB_TOKEN": self.token, "HUB_AGENT_DIR": str(self.store.directory),
                     "HUB_THREAD_ID": str(thread), "HUB_DATA_DIR": str(DATA)})
+        env.update(self.extra_env)
         self.client = ACPClient(
-            [executable, "--acp", "--no-auto-update", "--no-color"], self.cwd, env,
+            [executable, "--acp", "--no-auto-update", "--no-color", *acp_policy_args()], self.cwd, env,
             on_notification=self.on_notification, on_request=self.on_request,
             log_path=self.store.directory / "acp-logs" / f"thread-{thread}.log",
             redact=(self.store.key, self.token),
@@ -517,6 +534,7 @@ class AcpTurn:
         self.sub_results = set()
         self.compactions = 0
         self.cancelled = threading.Event()
+        self.guard_approved = set()  # guard categories the operator approved during this turn
 
     def warn(self, text):
         self.store.event(self.job, "session.warning", text)
@@ -789,22 +807,52 @@ class AcpTurn:
                          f"Copilot extension {name} was not started in hub threads (HUB_ACP_EXTENSIONS=deny).")
             option = pick("reject_once", "reject_always")
             return {"outcome": {"outcome": "selected", "optionId": option}} if option else {"outcome": {"outcome": "cancelled"}}
-        if self.store.settings(self.job["thread"])["permission"] != "ask":
+        guarded = self.guard(tool, base) if not extension else []
+        if not guarded and self.store.settings(self.job["thread"])["permission"] != "ask":
             return settle(pick("allow_once", "allow_always") or options[0]["optionId"], "policy", "approved")
+        card_options = options
+        if guarded or workflow_guard.flag() == "on":
+            # With the guard on nothing is approved "always": the host would stop asking (e.g. every later `git`
+            # command, including `git push`), so the guard would never see those actions.
+            card_options = [item for item in options if item["kind"] != "allow_always"] or options
         approval = self.store.create_approval(self.job, "permission", call_id, {
-            "toolCall": {"toolCallId": call_id, "title": title, "kind": base["kind"],
-                         "status": tool.get("status") or "pending", "rawInput": raw_input},
-            "options": options})
+            "toolCall": {"toolCallId": call_id,
+                         "title": workflow_guard.card_title(guarded, title) if guarded else title,
+                         "kind": base["kind"], "status": tool.get("status") or "pending", "rawInput": raw_input},
+            "options": card_options, **({"guard": base["guard"]} if guarded else {})})
         base["approval"] = approval["id"]
         self.store.record(self.job, "permission", call_id, text=title, status="pending", agent=agent, data=base)
         state, answer = self.wait_approval(approval["id"])
         if state == "answered" and isinstance(answer, dict) and answer.get("option_id"):
             option = answer["option_id"]
             kind = next((item["kind"] for item in options if item["optionId"] == option), "")
+            if kind.startswith("allow"):
+                self.guard_approved.update(flag.category for flag in guarded)
             return settle(option, "user", "approved" if kind.startswith("allow") else "rejected")
         if state == "expired":
             return settle(pick("reject_once", "reject_always"), "timeout", "expired")
         return settle(None, "user" if state == "answered" else "cancel", "cancelled")
+
+    def guard(self, tool, base):
+        """HUB_WORKFLOW_GUARD: flags for a consequential action that still needs the operator (empty otherwise).
+
+        Checks the full raw input (not the truncated copy shown in the UI), independent of the routed workflow.
+        Shadow mode only records the verdict on the permission event."""
+        mode = workflow_guard.flag()
+        if mode == "off":
+            return []
+        try:
+            flags = workflow_guard.check(base["kind"], tool.get("rawInput"),
+                                         project_directory(self.job.get("project", "")) or None)
+        except Exception as exc:  # a guard bug must not break a turn; fail closed only when enforcing
+            self.warn(f"Action guard failed: {exc}")
+            flags = [workflow_guard.Flag("guard-error", str(exc)[:200])] if mode == "on" else []
+        if not flags:
+            return []
+        pending = [flag for flag in flags if flag.category not in self.guard_approved]
+        base["guard"] = {"mode": mode, "flags": [flag.to_dict() for flag in flags],
+                         "enforced": mode == "on" and bool(pending)}
+        return pending if mode == "on" else []
 
     def on_question(self, params):
         if params.get("mode", "form") != "form":
@@ -891,7 +939,10 @@ class AcpPool:
             time.sleep(0.05)
         with self.lock:
             host = self.hosts.get(thread)
-            if host is not None and (not host.alive or host.cwd != str(cwd)):
+            extra = job.get("workflow_env") or {}
+            # The environment is fixed at spawn: a new spec binding needs a new host (the session is reloaded).
+            if host is not None and (not host.alive or host.cwd != str(cwd) or
+                                     (not host.busy and host.extra_env != extra)):
                 stale.append(self.hosts.pop(thread))
                 host = None
             if host is not None:
@@ -905,7 +956,7 @@ class AcpPool:
                     if victim is None:
                         break
                     stale.append(self.hosts.pop(victim))
-                host = self.hosts[thread] = AcpHost(self.coordinator, thread, cwd, executable)
+                host = self.hosts[thread] = AcpHost(self.coordinator, thread, cwd, executable, extra)
                 fresh = True
             host.busy = True
         for item in stale:
@@ -966,6 +1017,7 @@ class Coordinator:
         if self.transport not in ("acp", "cli"):
             raise ValueError("HUB_COPILOT_TRANSPORT must be 'acp' or 'cli'.")
         self.pool = AcpPool(self)
+        self.workflow_decisions = {}
 
     @staticmethod
     def mcp_servers():
@@ -990,7 +1042,10 @@ class Coordinator:
         if match:
             name = match.group(1)
             listing = host.commands if host.commands is not None else self.store.get_cache("commands:copilot", [])
-            if name in {item.get("name") for item in listing or [] if isinstance(item, dict)}:
+            known = {item.get("name") for item in listing or [] if isinstance(item, dict)}
+            # Project skills (e.g. /speckit-*) are native runtime commands even before the runtime lists them.
+            known |= {item["name"] for item in workflow_hub.project_commands(project_directory(job.get("project", "")) or None)}
+            if name in known:
                 support = COMMAND_SUPPORT.get(name, {})
                 if support.get("support") == "unsupported":
                     raise UnsupportedCommand(f"/{name} is not available in hub threads: {support.get('reason')}")
@@ -1000,10 +1055,68 @@ class Coordinator:
         return text, None
 
     def run_job(self, job):
-        backend, executable = self.executable_for(job)
-        if backend == "copilot" and self.transport == "acp":
-            return self.run_job_acp(job, executable)
-        return self.run_job_cli(job)
+        try:
+            project_dir = project_directory(job.get("project", "")) or None
+            names = {item["name"] for item in workflow_hub.project_commands(project_dir)} if project_dir else None
+            job["text"] = workflow_hub.normalize_command(job.get("text") or "", names)
+        except Exception:
+            LOG.exception("Slash command normalisation failed for job %s", job.get("id"))
+        decision = self.prepare_workflow(job)
+        if decision is not None:
+            self.workflow_decisions[job["id"]] = decision
+        try:
+            backend, executable = self.executable_for(job)
+            if backend == "copilot" and self.transport == "acp":
+                return self.run_job_acp(job, executable)
+            return self.run_job_cli(job)
+        finally:
+            self.workflow_decisions.pop(job["id"], None)
+
+    def finish_done(self, job, response):
+        """Store the thread's workflow state *before* the job is marked done, so a queued follow-up on the
+        same thread (claimable as soon as this job is done) routes from the updated state."""
+        decision = self.workflow_decisions.pop(job["id"], None)
+        if decision is not None:
+            self.finish_workflow(job, decision, response)
+        self.store.finish(job, "done", response=workflow_hub.strip_telemetry(response))
+
+    def prepare_workflow(self, job):
+        """Route the turn (HUB_WORKFLOW_ROUTER); never let routing break a turn."""
+        try:
+            project_dir = project_directory(job.get("project", "")) or None
+            decision, block = workflow_hub.decide(job, project_dir, self.store.directory / "attachments")
+            if decision is None:
+                return None
+            job["workflow_block"] = block
+            job["workflow_specs"] = workflow_hub.spec_dirs(project_dir)
+            job["workflow_env"] = workflow_hub.host_env(job.get("workflow_state"), project_dir)
+            self.store.record(job, "workflow", "route", text=decision.label, status=workflow_hub.flag(),
+                              data=workflow_hub.event_data(decision, block))
+            return decision
+        except Exception:
+            LOG.exception("Workflow routing failed for job %s", job.get("id"))
+            job.pop("workflow_block", None)
+            return None
+
+    def finish_workflow(self, job, decision, reply):
+        """Apply the agent's WORKFLOW-MODE / WORKFLOW-SPEC markers and store the thread's workflow state."""
+        try:
+            if not reply:
+                return
+            project_dir = project_directory(job.get("project", "")) or None
+            before = workflow_hub.load_state(self.store.workflow_state(job["thread"]))
+            state, agent = workflow_hub.after_turn(before, decision, reply, project_dir, job.get("workflow_specs"))
+            self.store.set_workflow_state(job["thread"], state)
+            update = {}
+            if agent is not None and (agent.mode, agent.variant) != (decision.mode, decision.variant):
+                update["agent"] = agent.to_dict()
+            if (state or {}).get("spec") and (state or {}).get("spec") != (before or {}).get("spec"):
+                update["spec"] = state["spec"]
+            if update:
+                label = agent.label if "agent" in update else decision.label
+                self.store.record(job, "workflow", "route", text=label, data=update)
+        except Exception:
+            LOG.exception("Workflow state update failed for job %s", job.get("id"))
 
     def run_job_acp(self, job, executable):
         host = None
@@ -1047,7 +1160,7 @@ class Coordinator:
                 raise RuntimeError("Copilot cancelled the turn on its own. Inspect the activity before continuing.")
             if not response:
                 raise RuntimeError("Copilot finished without a reply. Inspect the activity before sending a follow-up.")
-            self.store.finish(job, "done", response=response)
+            self.finish_done(job, response)
         except Exception as error:
             LOG.error("Turn %s failed: %s", job["id"], type(error).__name__)
             message = str(error) or type(error).__name__
@@ -1213,6 +1326,7 @@ class Coordinator:
         env["TMPDIR"] = str(scratch)
         env["HUB_JOB_TOKEN"] = job.get("token", "")
         env["HUB_AGENT_DIR"] = str(self.store.directory)
+        env.update(job.get("workflow_env") or {})
         try:
             # Keep private requests out of process arguments and shell interpolation.
             with tempfile.TemporaryDirectory(prefix="turn-", dir=scratch) as directory:
@@ -1358,7 +1472,7 @@ class Coordinator:
                     raise RuntimeError("CLI returned a different session ID; thread matching was not confirmed.")
                 if not response:
                     raise RuntimeError(f"{label} finished without a reply. Inspect the activity before sending a follow-up.")
-                self.store.finish(job, "done", response=response)
+                self.finish_done(job, response)
         except Exception as error:
             if process:
                 self.terminate(process)

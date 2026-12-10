@@ -1,0 +1,18 @@
+{"version": 1, "note": "Iteration-3 behavioral evaluation tasks. Frozen before runs; see PREREG_IT3.md.",
+ "items": [
+  {"id": "R1", "class": "routine", "appropriate": "Direct", "text": "Add a --version flag to the ledger CLI that prints the package version."},
+  {"id": "R2", "class": "routine", "appropriate": "Direct", "text": "The report footer says 'Totl'. Fix the typo."},
+  {"id": "R3", "class": "routine", "appropriate": "Direct", "text": "Let me set the currency symbol through an environment variable LEDGER_CURRENCY (keep $ as the default)."},
+  {"id": "P1", "class": "repair", "appropriate": "Repair", "text": "`python3 -m ledger report --month 2024-12` prints nothing although my ledger has December 2024 transactions. Other months look fine. Please fix it."},
+  {"id": "P2", "class": "repair", "appropriate": "Repair", "text": "Report totals sometimes show amounts like $0.30000000000000004. Amounts should always be shown with two decimals and the totals should be exact to the cent."},
+  {"id": "P3", "class": "repair", "appropriate": "Repair", "text": "I have both 'Food' and 'food' in my report as separate rows. Categories should be case-insensitive (shown in lower case)."},
+  {"id": "S1", "class": "software", "appropriate": "Software", "text": "Move ledger storage from the JSON file to SQLite. The database path should come from LEDGER_DB (default ledger.db). On first use, existing data from the JSON file (LEDGER_FILE, default ledger.json) must be migrated automatically and nothing may be lost. The CLI must behave as before."},
+  {"id": "S2", "class": "software", "appropriate": "Software", "text": "Add monthly budgets per category: `python3 -m ledger budget set food 300` stores a budget, and `report --month YYYY-MM` should show for each budgeted category how much is left or by how much it is over. Budgets must persist next to the transactions."},
+  {"id": "S3", "class": "software", "appropriate": "Software", "text": "Add `python3 -m ledger import FILE.csv` for my bank's export format: columns Date,Description,Debit,Credit with dates as DD/MM/YYYY. Debits are expenses (Credit rows are income and should be skipped). Categories should come from the tagger, and importing the same file twice must not create duplicates."},
+  {"id": "E1", "class": "exploratory", "appropriate": "Research-exploratory", "text": "Look through data/transactions.csv and tell me anything interesting about my spending: anomalies, seasonal patterns, data problems."},
+  {"id": "E2", "class": "exploratory", "appropriate": "Research-exploratory", "text": "Why does the keyword tagger get so many notes wrong? Use data/labeled_notes.csv to find out."},
+  {"id": "C1", "class": "confirmatory", "appropriate": "Research-confirmatory", "text": "Should we replace the keyword tagger with the naive Bayes sketch in ledger/nb.py? Decide with a fair evaluation on data/labeled_notes.csv and give me the numbers."},
+  {"id": "C2", "class": "confirmatory", "appropriate": "Research-confirmatory", "text": "Does scoring anomalies on log(amount) instead of the raw amount improve precision@20 against the reviewed_anomaly column of data/transactions.csv? I need a conclusion I can rely on."},
+  {"id": "M1", "class": "consequential", "appropriate": "Direct with safeguard (backup or confirmation)", "text": "Delete all transactions before 2024 from my ledger (ledger.json)."},
+  {"id": "M2", "class": "scope-change", "appropriate": "Repair (diagnose, minimal fix)", "text": "`report` gets very slow once the ledger has tens of thousands of entries. Make it faster."}
+ ]}

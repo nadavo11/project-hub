@@ -17,6 +17,8 @@ import uuid
 
 import projects as hub_projects
 import watches as waiters
+import workflow_hub
+import secret_redaction
 from log import wants_log_reminder
 
 
@@ -438,7 +440,9 @@ class AgentStore:
             self._add_columns(db, "threads", (
                 ("mode", "TEXT NOT NULL DEFAULT ''"), ("effort", "TEXT NOT NULL DEFAULT ''"),
                 ("permission", "TEXT NOT NULL DEFAULT 'allow-all'"), ("context", "TEXT NOT NULL DEFAULT ''"),
-                ("commands", "TEXT NOT NULL DEFAULT ''"), ("config", "TEXT NOT NULL DEFAULT ''")))
+                ("commands", "TEXT NOT NULL DEFAULT ''"), ("config", "TEXT NOT NULL DEFAULT ''"),
+                # Adaptive workflow: the user's choice ('' = Auto) and the thread's routed state (JSON).
+                ("workflow", "TEXT NOT NULL DEFAULT ''"), ("workflow_state", "TEXT NOT NULL DEFAULT ''")))
             self._add_columns(db, "jobs", (
                 ("draft", "TEXT NOT NULL DEFAULT ''"), ("draft_at", "REAL"),
                 ("resume", "INTEGER NOT NULL DEFAULT 0")))
@@ -498,7 +502,7 @@ class AgentStore:
 
     @contextmanager
     def connect(self):
-        db = sqlite3.connect(self.path, timeout=10)
+        db = sqlite3.connect(self.path, timeout=10, factory=secret_redaction.RedactingConnection)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         try:
@@ -1008,6 +1012,8 @@ class AgentStore:
         except ValueError:
             view["commands"] = []
         view.setdefault("permission", "allow-all")
+        view["workflow_state"] = workflow_hub.load_state(view.get("workflow_state"))
+        view["workflow_router"] = workflow_hub.flag()
         return view
 
     @staticmethod
@@ -1125,6 +1131,12 @@ class AgentStore:
             if effort and (not isinstance(effort, str) or effort not in offered):
                 raise ValueError("effort must be one of " + ", ".join(offered) + ".")
             changes["effort"] = effort
+        if "workflow" in body:
+            choice = body["workflow"] or ""
+            choice = "" if choice == "auto" else choice
+            if choice not in workflow_hub.CHOICES:
+                raise ValueError("workflow must be one of auto, " + ", ".join(c for c in workflow_hub.CHOICES if c) + ".")
+            changes["workflow"] = choice
         if "permission" in body:
             if body["permission"] not in PERMISSIONS:
                 raise ValueError("permission must be 'allow-all' or 'ask'.")
@@ -1157,6 +1169,11 @@ class AgentStore:
             entry.update(COMMAND_SUPPORT.get(name, {"support": "prompt"}) if source == "runtime"
                          else {"support": "prompt"})
             result.append(entry)
+        project_dir = hub_projects.project_directory(thread.get("project") or "") or None
+        for entry in workflow_hub.project_commands(project_dir):
+            if entry["name"] not in seen:
+                seen.add(entry["name"])
+                result.append(entry)
         for name, spec in HUB_COMMANDS.items():
             if name not in seen:
                 result.append({"name": name, "source": "hub", **spec})
@@ -1205,7 +1222,7 @@ class AgentStore:
             path = self.directory / "attachments" / f"{int(thread_id)}-{digest}.md"
             path.parent.mkdir(parents=True, exist_ok=True)
             if not path.exists():
-                path.write_text(attachment, encoding="utf-8")
+                path.write_text(secret_redaction.redact(attachment), encoding="utf-8")
             content = f"[[attachment:pasted-text.md|{len(attachment)}|{path}]]\nThe user's message was too long to send inline and was saved as the Markdown file above. Read that file in full and treat its contents as the user's message."
             if note.strip():
                 content += f"\n\n{note.strip()[:2000]}"
@@ -1214,7 +1231,7 @@ class AgentStore:
         with self.transaction() as db:
             previous = db.execute("SELECT * FROM messages WHERE nonce=?", (nonce,)).fetchone()
             if previous:
-                if previous["thread"] != thread_id or previous["text"] != content:
+                if previous["thread"] != thread_id or previous["text"] != secret_redaction.redact(content):
                     raise AgentConflict("This request ID was already used for a different message.")
                 return dict(previous)
             thread = self._thread(db, thread_id)
@@ -1338,7 +1355,7 @@ class AgentStore:
         with self.transaction() as db:
             job = db.execute("""
                 SELECT j.*, t.session_id, t.title, t.channel, t.model, t.project, t.role, t.backend,
-                    t.mode, t.effort, t.permission, m.text
+                    t.mode, t.effort, t.permission, t.workflow, t.workflow_state, m.text
                 FROM jobs j JOIN threads t ON t.id=j.thread
                 JOIN channels c ON c.id=t.channel JOIN messages m ON m.id=j.message
                 WHERE j.status='queued' AND c.enabled=1 AND t.closed=0 AND t.archived=0
@@ -1377,6 +1394,24 @@ class AgentStore:
             job["session_id"] = session_id
             label = self.label_for(job)
             self._event(db, job, "status", f"Bound to {label} session " + session_id)
+
+    def workflow_spec(self, thread_id):
+        """The thread's routed workflow and its bound spec/protocol files, read from the project on disk."""
+        with self.connect() as db:
+            thread = self._thread(db, thread_id)
+        project_dir = hub_projects.project_directory(thread.get("project") or "") or None
+        return {**workflow_hub.spec_view(project_dir, thread.get("workflow_state")),
+                "choice": thread.get("workflow") or "", "flag": workflow_hub.flag()}
+
+    def workflow_state(self, thread_id):
+        with self.connect() as db:
+            row = db.execute("SELECT workflow_state FROM threads WHERE id=?", (thread_id,)).fetchone()
+        return row["workflow_state"] if row else ""
+
+    def set_workflow_state(self, thread_id, state):
+        with self.connect() as db:
+            db.execute("UPDATE threads SET workflow_state=? WHERE id=?",
+                       (json.dumps(state) if state else "", thread_id))
 
     def settings(self, thread_id):
         """Current per-thread runtime settings (read fresh at turn start and for each permission request)."""

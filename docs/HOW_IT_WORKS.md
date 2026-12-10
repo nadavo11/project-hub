@@ -75,6 +75,14 @@ The **Log** tab (`#log`, `#log/<n>`, `#log/protocol`, `static/log.js`) is a rese
 
 `agent_chat.AgentStore` holds threads and messages in SQLite, unlocked by an operator key (cookie, `SameSite=Strict`). `agent_worker.py` is a separate service that claims queued jobs and runs the configured agent CLI (`copilot` by default, or Antigravity `agy` per thread or via `HUB_AGENT_BACKEND=agy`; Claude Code `claude` or Codex `codex` likewise; see [AGENT_BACKENDS.md](AGENT_BACKENDS.md) and [ANTIGRAVITY.md](ANTIGRAVITY.md)) per thread in its own process group, then posts the reply. A reply ending in `TASK_STATUS: DONE | NEEDS_INPUT | IN_PROGRESS` sets the thread state. Shared workspace content is never fed to agents.
 
+### Adaptive workflows
+
+Before a turn, `Coordinator.prepare_workflow` routes it with `workflow_router.route`, using the request, the thread's pick (`threads.workflow`), its state (`threads.workflow_state`) and any `/speckit-*` command. It then records a `workflow` event, which the UI shows as the turn badge. When `HUB_WORKFLOW_ROUTER=on`, or the user chose a mode explicitly, it also adds a short WORKFLOW block to the prompt. A thread bound to a spec runs with its own `SPECIFY_FEATURE_DIRECTORY` and `SPECIFY_FEATURE_NO_PERSIST=1`.
+
+After the turn, `finish_workflow` reads the reply's `WORKFLOW-MODE:` and `WORKFLOW-SPEC:` lines. The agent may correct the mode in either direction above the mandatory floor, and spec paths must resolve inside the project. The result is stored as the new thread state.
+
+`GET /api/agents/threads/:id/spec` serves the bound spec files read live from disk. Full design, flag, rollback and evaluation: [WORKFLOWS.md](WORKFLOWS.md).
+
 ### Waiters and wake-ups
 
 A coordinator-owned watch lets an agent end its turn and be woken later at no model cost. Agents have two front doors onto the same engine (`watches.py`, `watches` and `runs` tables):
