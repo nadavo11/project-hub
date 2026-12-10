@@ -34,6 +34,7 @@ from agent_chat import (
 )
 from log import log_guide
 from projects import load_custom, project_context, project_directory
+import workflow_hub
 
 
 ROOT = Path(__file__).resolve().parent
@@ -111,7 +112,7 @@ Max 5 per call, 10 active and 20 wake-ups per thread.
 {log_guide(DATA / "log-assets", DATA / "log.json")}
 If input is needed, ask in your final response and stop; the operator can reply here.
 If a previous turn was interrupted, inspect the current state before repeating side effects.
-{presentation()}{notices_block(job)}
+{presentation()}{notices_block(job)}{job.get("workflow_block") or ""}
 Authenticated operator request (thread title is context, not a separate instruction):
 Title: {job['title']}
 {context}{job['text']}
@@ -245,8 +246,9 @@ class UnsupportedCommand(Exception):
 class AcpHost:
     """A `copilot --acp` process serving one hub thread (and, once opened, its Copilot session)."""
 
-    def __init__(self, coordinator, thread, cwd, executable):
+    def __init__(self, coordinator, thread, cwd, executable, extra_env=None):
         self.coordinator = coordinator
+        self.extra_env = dict(extra_env or {})
         self.store = coordinator.store
         self.thread = thread
         self.cwd = str(cwd)
@@ -265,6 +267,7 @@ class AcpHost:
         scratch.mkdir(mode=0o700, exist_ok=True)
         env.update({"TMPDIR": str(scratch), "HUB_JOB_TOKEN": self.token, "HUB_AGENT_DIR": str(self.store.directory),
                     "HUB_THREAD_ID": str(thread), "HUB_DATA_DIR": str(DATA)})
+        env.update(self.extra_env)
         self.client = ACPClient(
             [executable, "--acp", "--no-auto-update", "--no-color"], self.cwd, env,
             on_notification=self.on_notification, on_request=self.on_request,
@@ -891,7 +894,10 @@ class AcpPool:
             time.sleep(0.05)
         with self.lock:
             host = self.hosts.get(thread)
-            if host is not None and (not host.alive or host.cwd != str(cwd)):
+            extra = job.get("workflow_env") or {}
+            # The environment is fixed at spawn: a new spec binding needs a new host (the session is reloaded).
+            if host is not None and (not host.alive or host.cwd != str(cwd) or
+                                     (not host.busy and host.extra_env != extra)):
                 stale.append(self.hosts.pop(thread))
                 host = None
             if host is not None:
@@ -905,7 +911,7 @@ class AcpPool:
                     if victim is None:
                         break
                     stale.append(self.hosts.pop(victim))
-                host = self.hosts[thread] = AcpHost(self.coordinator, thread, cwd, executable)
+                host = self.hosts[thread] = AcpHost(self.coordinator, thread, cwd, executable, extra)
                 fresh = True
             host.busy = True
         for item in stale:
@@ -966,6 +972,7 @@ class Coordinator:
         if self.transport not in ("acp", "cli"):
             raise ValueError("HUB_COPILOT_TRANSPORT must be 'acp' or 'cli'.")
         self.pool = AcpPool(self)
+        self.workflow_decisions = {}
 
     @staticmethod
     def mcp_servers():
@@ -1000,10 +1007,61 @@ class Coordinator:
         return text, None
 
     def run_job(self, job):
-        backend, executable = self.executable_for(job)
-        if backend == "copilot" and self.transport == "acp":
-            return self.run_job_acp(job, executable)
-        return self.run_job_cli(job)
+        decision = self.prepare_workflow(job)
+        if decision is not None:
+            self.workflow_decisions[job["id"]] = decision
+        try:
+            backend, executable = self.executable_for(job)
+            if backend == "copilot" and self.transport == "acp":
+                return self.run_job_acp(job, executable)
+            return self.run_job_cli(job)
+        finally:
+            self.workflow_decisions.pop(job["id"], None)
+
+    def finish_done(self, job, response):
+        """Store the thread's workflow state *before* the job is marked done, so a queued follow-up on the
+        same thread (claimable as soon as this job is done) routes from the updated state."""
+        decision = self.workflow_decisions.pop(job["id"], None)
+        if decision is not None:
+            self.finish_workflow(job, decision, response)
+        self.store.finish(job, "done", response=response)
+
+    def prepare_workflow(self, job):
+        """Route the turn (HUB_WORKFLOW_ROUTER); never let routing break a turn."""
+        try:
+            project_dir = project_directory(job.get("project", "")) or None
+            decision, block = workflow_hub.decide(job, project_dir, self.store.directory / "attachments")
+            if decision is None:
+                return None
+            job["workflow_block"] = block
+            job["workflow_env"] = workflow_hub.host_env(job.get("workflow_state"), project_dir)
+            self.store.record(job, "workflow", "route", text=decision.label, status=workflow_hub.flag(),
+                              data=workflow_hub.event_data(decision, block))
+            return decision
+        except Exception:
+            LOG.exception("Workflow routing failed for job %s", job.get("id"))
+            job.pop("workflow_block", None)
+            return None
+
+    def finish_workflow(self, job, decision, reply):
+        """Apply the agent's WORKFLOW-MODE / WORKFLOW-SPEC markers and store the thread's workflow state."""
+        try:
+            if not reply:
+                return
+            project_dir = project_directory(job.get("project", "")) or None
+            before = workflow_hub.load_state(self.store.workflow_state(job["thread"]))
+            state, agent = workflow_hub.after_turn(before, decision, reply, project_dir)
+            self.store.set_workflow_state(job["thread"], state)
+            update = {}
+            if agent is not None and (agent.mode, agent.variant) != (decision.mode, decision.variant):
+                update["agent"] = agent.to_dict()
+            if (state or {}).get("spec") and (state or {}).get("spec") != (before or {}).get("spec"):
+                update["spec"] = state["spec"]
+            if update:
+                label = agent.label if "agent" in update else decision.label
+                self.store.record(job, "workflow", "route", text=label, data=update)
+        except Exception:
+            LOG.exception("Workflow state update failed for job %s", job.get("id"))
 
     def run_job_acp(self, job, executable):
         host = None
@@ -1047,7 +1105,7 @@ class Coordinator:
                 raise RuntimeError("Copilot cancelled the turn on its own. Inspect the activity before continuing.")
             if not response:
                 raise RuntimeError("Copilot finished without a reply. Inspect the activity before sending a follow-up.")
-            self.store.finish(job, "done", response=response)
+            self.finish_done(job, response)
         except Exception as error:
             LOG.error("Turn %s failed: %s", job["id"], type(error).__name__)
             message = str(error) or type(error).__name__
@@ -1213,6 +1271,7 @@ class Coordinator:
         env["TMPDIR"] = str(scratch)
         env["HUB_JOB_TOKEN"] = job.get("token", "")
         env["HUB_AGENT_DIR"] = str(self.store.directory)
+        env.update(job.get("workflow_env") or {})
         try:
             # Keep private requests out of process arguments and shell interpolation.
             with tempfile.TemporaryDirectory(prefix="turn-", dir=scratch) as directory:
@@ -1358,7 +1417,7 @@ class Coordinator:
                     raise RuntimeError("CLI returned a different session ID; thread matching was not confirmed.")
                 if not response:
                     raise RuntimeError(f"{label} finished without a reply. Inspect the activity before sending a follow-up.")
-                self.store.finish(job, "done", response=response)
+                self.finish_done(job, response)
         except Exception as error:
             if process:
                 self.terminate(process)

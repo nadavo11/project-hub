@@ -1519,6 +1519,9 @@ class Handler(BaseHTTPRequestHandler):
                 if parts[4:] == ["commands"] and method == "GET":
                     self._send(200, store.commands(item_id))
                     return True
+                if parts[4:] == ["spec"] and method == "GET":
+                    self._send(200, store.workflow_spec(item_id))
+                    return True
                 if len(parts) == 6 and parts[4] == "approvals" and parts[5].isdigit() and method == "POST":
                     body = self._json_body()
                     if not isinstance(body, dict):
@@ -1532,7 +1535,7 @@ class Handler(BaseHTTPRequestHandler):
                     body = self._json_body()
                     if not isinstance(body, dict):
                         raise ValueError("Send a JSON object.")
-                    if any(key in body for key in ("model", "mode", "effort", "permission")):
+                    if any(key in body for key in ("model", "mode", "effort", "permission", "workflow")):
                         self._send(200, store.update_settings(item_id, body))
                     elif "archived" in body:
                         self._send(200, store.set_archived(item_id, body["archived"]))

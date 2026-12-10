@@ -17,6 +17,7 @@ import uuid
 
 import projects as hub_projects
 import watches as waiters
+import workflow_hub
 from log import wants_log_reminder
 
 
@@ -438,7 +439,9 @@ class AgentStore:
             self._add_columns(db, "threads", (
                 ("mode", "TEXT NOT NULL DEFAULT ''"), ("effort", "TEXT NOT NULL DEFAULT ''"),
                 ("permission", "TEXT NOT NULL DEFAULT 'allow-all'"), ("context", "TEXT NOT NULL DEFAULT ''"),
-                ("commands", "TEXT NOT NULL DEFAULT ''"), ("config", "TEXT NOT NULL DEFAULT ''")))
+                ("commands", "TEXT NOT NULL DEFAULT ''"), ("config", "TEXT NOT NULL DEFAULT ''"),
+                # Adaptive workflow: the user's choice ('' = Auto) and the thread's routed state (JSON).
+                ("workflow", "TEXT NOT NULL DEFAULT ''"), ("workflow_state", "TEXT NOT NULL DEFAULT ''")))
             self._add_columns(db, "jobs", (
                 ("draft", "TEXT NOT NULL DEFAULT ''"), ("draft_at", "REAL"),
                 ("resume", "INTEGER NOT NULL DEFAULT 0")))
@@ -1008,6 +1011,8 @@ class AgentStore:
         except ValueError:
             view["commands"] = []
         view.setdefault("permission", "allow-all")
+        view["workflow_state"] = workflow_hub.load_state(view.get("workflow_state"))
+        view["workflow_router"] = workflow_hub.flag()
         return view
 
     @staticmethod
@@ -1125,6 +1130,12 @@ class AgentStore:
             if effort and (not isinstance(effort, str) or effort not in offered):
                 raise ValueError("effort must be one of " + ", ".join(offered) + ".")
             changes["effort"] = effort
+        if "workflow" in body:
+            choice = body["workflow"] or ""
+            choice = "" if choice == "auto" else choice
+            if choice not in workflow_hub.CHOICES:
+                raise ValueError("workflow must be one of auto, " + ", ".join(c for c in workflow_hub.CHOICES if c) + ".")
+            changes["workflow"] = choice
         if "permission" in body:
             if body["permission"] not in PERMISSIONS:
                 raise ValueError("permission must be 'allow-all' or 'ask'.")
@@ -1338,7 +1349,7 @@ class AgentStore:
         with self.transaction() as db:
             job = db.execute("""
                 SELECT j.*, t.session_id, t.title, t.channel, t.model, t.project, t.role, t.backend,
-                    t.mode, t.effort, t.permission, m.text
+                    t.mode, t.effort, t.permission, t.workflow, t.workflow_state, m.text
                 FROM jobs j JOIN threads t ON t.id=j.thread
                 JOIN channels c ON c.id=t.channel JOIN messages m ON m.id=j.message
                 WHERE j.status='queued' AND c.enabled=1 AND t.closed=0 AND t.archived=0
@@ -1377,6 +1388,24 @@ class AgentStore:
             job["session_id"] = session_id
             label = self.label_for(job)
             self._event(db, job, "status", f"Bound to {label} session " + session_id)
+
+    def workflow_spec(self, thread_id):
+        """The thread's routed workflow and its bound spec/protocol files, read from the project on disk."""
+        with self.connect() as db:
+            thread = self._thread(db, thread_id)
+        project_dir = hub_projects.project_directory(thread.get("project") or "") or None
+        return {**workflow_hub.spec_view(project_dir, thread.get("workflow_state")),
+                "choice": thread.get("workflow") or "", "flag": workflow_hub.flag()}
+
+    def workflow_state(self, thread_id):
+        with self.connect() as db:
+            row = db.execute("SELECT workflow_state FROM threads WHERE id=?", (thread_id,)).fetchone()
+        return row["workflow_state"] if row else ""
+
+    def set_workflow_state(self, thread_id, state):
+        with self.connect() as db:
+            db.execute("UPDATE threads SET workflow_state=? WHERE id=?",
+                       (json.dumps(state) if state else "", thread_id))
 
     def settings(self, thread_id):
         """Current per-thread runtime settings (read fresh at turn start and for each permission request)."""

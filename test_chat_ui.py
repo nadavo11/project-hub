@@ -298,6 +298,56 @@ class AgentChatBrowserTests(unittest.TestCase):
         page.keyboard.press("Escape")
         self.assertFalse(pop.is_visible())
 
+    def test_workflow_picker_turn_badge_and_spec_panel(self):
+        tid, job = self.seed()
+        spec = self.root / "proj" / "specs" / "20261210-notebooks"
+        spec.mkdir(parents=True)
+        (spec / "spec.md").write_text("# Notebooks\n\nPer-project notebooks with an API.\n")
+        (spec / "tasks.md").write_text("- [x] T001 schema\n- [ ] T002 API\n")
+        self.store.set_workflow_state(tid, {"mode": "software", "variant": "", "spec": "specs/20261210-notebooks"})
+        self.store.record(job, "workflow", "route", text="Software", status="shadow", data={
+            "mode": "software", "variant": "", "label": "Software", "source": "auto", "injected": False,
+            "flag": "shadow", "mandatory": ["schema"], "reasons": ["schema change"], "resume": False})
+        self.store.record(job, "workflow", "route", data={"agent": {"mode": "direct", "variant": "", "label": "Direct",
+                                                                    "reasons": ["only a label"]}})
+        with patch.dict(os.environ, {"HUB_WORKFLOW_ROUTER": "shadow"}), \
+                patch("agent_chat.hub_projects.project_directory", return_value=str(self.root / "proj")):
+            self.open_thread(tid)
+            page = self.page
+            picker = page.get_by_label("Workflow", exact=True)
+            picker.wait_for()
+            self.assertEqual(picker.locator("option").all_text_contents(),
+                             ["Auto", "Direct", "Repair", "Software", "Research · exploratory", "Research · confirmatory"])
+            picker.select_option("research:confirmatory")
+            self.wait_until(lambda: self.store.thread(tid)["thread"]["workflow"] == "research:confirmatory")
+            badge = page.locator(".tl-workflow")
+            badge.wait_for()
+            self.assertIn("Workflow: Direct", badge.inner_text())
+            self.assertIn("agent corrected from Software", badge.inner_text())
+            self.assertIn("Why: only a label", badge.get_attribute("title"))
+            chip = page.locator(".sb-spec")
+            self.assertEqual(chip.inner_text().strip(), "20261210-notebooks")
+            chip.click()
+            panel = page.get_by_role("dialog", name="Active specification")
+            panel.get_by_text("Per-project notebooks with an API.").wait_for()
+            self.assertIn("1/2 tasks", panel.inner_text())
+            box = panel.bounding_box()
+            self.assertLessEqual(box["x"] + box["width"], 1440)
+            self.shot("09-workflow-spec-panel")
+            page.keyboard.press("Escape")
+            self.assertFalse(panel.is_visible())
+        with patch.dict(os.environ, {"HUB_WORKFLOW_ROUTER": "off"}):
+            self.page.reload()
+            self.page.get_by_role("button", name="Unlock Agent chat", exact=True).or_(
+                self.page.get_by_role("tab", name="Matcher ablation", exact=True)).first.wait_for()
+            if self.page.get_by_role("button", name="Unlock Agent chat", exact=True).is_visible():
+                self.page.get_by_label("Operator key", exact=True).fill(self.store.key)
+                self.page.get_by_role("button", name="Unlock Agent chat", exact=True).click()
+            self.page.get_by_role("tab", name="Matcher ablation", exact=True).click()
+            self.page.get_by_label("Thread model", exact=True).wait_for()
+            self.assertFalse(self.page.get_by_label("Workflow", exact=True).is_visible())
+            self.assertFalse(self.page.locator(".sb-spec").is_visible())
+
     def test_permission_and_question_approvals(self):
         tid, job = self.seed()
         permission = self.store.create_approval(job, "permission", "t11", {

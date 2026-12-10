@@ -73,6 +73,7 @@ The workspace itself (chat, notes, tasks, issues, launcher) needs no agent at al
 - **Project launcher** – cards that start and open local apps on demand.
 - **[Dataset Explorer](disaster_explorer/README.md)** – compare real pre/post satellite chips, georeferenced disaster maps and post-event 3D point clouds. The guide covers local data installation and full-release import options.
 - **Private AI threads (optional)** – hand a task to a Copilot, Antigravity, Claude Code or Codex agent and follow the conversation. With Copilot (driven live over the Agent Client Protocol) you get streamed replies, an execution timeline of real tool calls with arguments, output and diffs, nested subagents, approval cards, a `/` command palette, model/mode/effort/permission controls, a context meter, interrupt-and-send, and persistent waits that wake the thread when a background job, file, log line, port or timer fires. Agents answer with rich components – charts (with bands and Pareto fronts), metrics, tables, Mermaid diagrams of every type, image comparisons, overlays and feature correspondences, SVG figures, interactive demos, tabs and collapsible details, 3D scenes (point clouds, camera poses; vendored [three.js](https://threejs.org), MIT), offline maps, sources and Log links – rendered natively in the thread. See [docs/CHAT_UPGRADE.md](docs/CHAT_UPGRADE.md).
+- **Adaptive workflows** – each agent turn is routed to the lightest sufficient process: Direct, Repair, Software (vanilla [GitHub Spec Kit](https://github.com/github/spec-kit)) or Research (exploratory or confirmatory, via a namespaced Spec Kit extension). The per-thread Workflow picker, a turn badge and a spec panel make the choice visible. The agent can correct the routing, but never below mandatory review. Off, shadow (default) or on via `HUB_WORKFLOW_ROUTER`. See [docs/WORKFLOWS.md](docs/WORKFLOWS.md).
 
 ## Quick start
 
@@ -124,6 +125,7 @@ Links are shareable: `#chat/3`, `#notes/7`, `#tasks/1`, `#log/4`. Writing `log#4
 | `HUB_COPILOT_TRANSPORT` | `acp` | `cli` restores the previous one-process-per-turn Copilot transport (see [docs/AGENT_BACKENDS.md](docs/AGENT_BACKENDS.md) for `HUB_ACP_*`) |
 | `HUB_RICH_ROOTS` | – | Extra folders (`:`-separated) whose files chat components may show; project folders and log assets are always allowed |
 | `HUB_DATA_DIR` | `data/` | Relocate hub data (e.g. a separate dev instance) |
+| `HUB_WORKFLOW_ROUTER` | `shadow` | Adaptive workflow routing: `off`, `shadow` (record and badge only) or `on` (inject guidance); set it for both services, e.g. `install.sh --agents --workflow=on` ([docs/WORKFLOWS.md](docs/WORKFLOWS.md)) |
 
 Your data lives in `data/` (git-ignored): `workspace.json` (with a `.bak`) and `data/agents/` (SQLite + operator key). Back up that folder.
 

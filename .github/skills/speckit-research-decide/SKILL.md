@@ -1,0 +1,1 @@
+../../../.specify/extensions/research/.specify-dev/extension-skills/speckit-research-decide/SKILL.md

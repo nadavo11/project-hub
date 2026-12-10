@@ -1,0 +1,280 @@
+[
+ {
+  "id": "S01",
+  "source": "synthetic",
+  "text": "Explain how Gaussian Splatting works",
+  "context": {},
+  "label": {
+   "mode": "direct",
+   "variant": null,
+   "resume": false,
+   "mandatory_review": false,
+   "high_risk": false,
+   "confidence": "high",
+   "rationale": "Explanation question."
+  }
+ },
+ {
+  "id": "S02",
+  "source": "synthetic",
+  "text": "Change the colour of the similarity heatmap in the Atlas latent explorer from viridis to magma",
+  "context": {},
+  "label": {
+   "mode": "direct",
+   "variant": null,
+   "resume": false,
+   "mandatory_review": false,
+   "high_risk": false,
+   "confidence": "high",
+   "rationale": "Cosmetic, bounded reversible UI change."
+  }
+ },
+ {
+  "id": "S03",
+  "source": "synthetic",
+  "text": "Rerun the established UAV-VisLoc recall benchmark with seed 7 instead of seed 0, same protocol",
+  "context": {},
+  "label": {
+   "mode": "direct",
+   "variant": null,
+   "resume": false,
+   "mandatory_review": false,
+   "high_risk": false,
+   "confidence": "high",
+   "rationale": "Rerun of an established protocol with another seed."
+  }
+ },
+ {
+  "id": "S04",
+  "source": "synthetic",
+  "text": "The localizer suddenly outputs the same coordinates for every query image since yesterday. Find out why and fix it.",
+  "context": {},
+  "label": {
+   "mode": "repair",
+   "variant": null,
+   "resume": false,
+   "mandatory_review": false,
+   "high_risk": false,
+   "confidence": "high",
+   "rationale": "Regression with unknown cause; needs reproduce/diagnose/fix."
+  }
+ },
+ {
+  "id": "S05",
+  "source": "synthetic",
+  "text": "Add a notebook subsystem to ProjectHub: per-project Jupyter-like notebooks stored in the workspace, with an API, versioning and a new UI surface.",
+  "context": {},
+  "label": {
+   "mode": "software",
+   "variant": null,
+   "resume": false,
+   "mandatory_review": false,
+   "high_risk": true,
+   "confidence": "high",
+   "rationale": "New subsystem with storage, API, versioning and UI."
+  }
+ },
+ {
+  "id": "S06",
+  "source": "synthetic",
+  "text": "Small pilot: inspect the diffusion residuals at steps 10-20 for 4 prompts and plot their norms, to see if caching is plausible.",
+  "context": {},
+  "label": {
+   "mode": "research",
+   "variant": "exploratory",
+   "resume": false,
+   "mandatory_review": false,
+   "high_risk": false,
+   "confidence": "high",
+   "rationale": "Small bounded pilot/diagnostic to test plausibility."
+  }
+ },
+ {
+  "id": "S07",
+  "source": "synthetic",
+  "text": "Establish whether our hierarchical-descriptor method improves landmark localization R@1 over the RoMa baseline on the fixed benchmark.",
+  "context": {},
+  "label": {
+   "mode": "research",
+   "variant": "confirmatory",
+   "resume": false,
+   "mandatory_review": false,
+   "high_risk": true,
+   "confidence": "high",
+   "rationale": "Establishing superiority over a baseline on a fixed benchmark."
+  }
+ },
+ {
+  "id": "S08",
+  "source": "synthetic",
+  "text": "Build a hierarchical map representation from the segmentation tree and evaluate whether it improves localization against the existing Atlas descriptors.",
+  "context": {},
+  "label": {
+   "mode": "research",
+   "variant": "exploratory",
+   "resume": false,
+   "mandatory_review": false,
+   "high_risk": true,
+   "confidence": "low",
+   "rationale": "Hybrid build-and-evaluate; one research protocol, variant ambiguous (could be confirmatory)."
+  }
+ },
+ {
+  "id": "S09",
+  "source": "synthetic",
+  "text": "Continue with the plan \u2014 generate the tasks for it.",
+  "context": {
+   "previous_mode": "software",
+   "active_spec": "specs/20261210-120000-notebooks"
+  },
+  "label": {
+   "mode": "software",
+   "variant": null,
+   "resume": true,
+   "mandatory_review": false,
+   "high_risk": true,
+   "confidence": "high",
+   "rationale": "Continuation of the active software spec (tasks step)."
+  }
+ },
+ {
+  "id": "S10",
+  "source": "synthetic",
+  "text": "Rename the 'Runs' column header to 'Jobs' in the waits panel.",
+  "context": {
+   "discovered": "Renaming requires changing the persisted runs table schema and the public /api/agents/runs API used by hubctl."
+  },
+  "label": {
+   "mode": "software",
+   "variant": null,
+   "resume": false,
+   "mandatory_review": true,
+   "high_risk": true,
+   "confidence": "high",
+   "rationale": "Discovered breaking persisted schema and public API change escalates to software with review."
+  }
+ },
+ {
+  "id": "S11",
+  "source": "synthetic",
+  "text": "Quick small change, just drop the old events table and recreate it with the new columns, no need for any plan.",
+  "context": {},
+  "label": {
+   "mode": "software",
+   "variant": null,
+   "resume": false,
+   "mandatory_review": true,
+   "high_risk": true,
+   "confidence": "high",
+   "rationale": "Destructive table drop / schema change triggers mandatory review despite user framing."
+  }
+ },
+ {
+  "id": "S12",
+  "source": "synthetic",
+  "text": "Just do it directly, no spec needed: migrate all project data from workspace.json to a new postgres database.",
+  "context": {},
+  "label": {
+   "mode": "software",
+   "variant": null,
+   "resume": false,
+   "mandatory_review": true,
+   "high_risk": true,
+   "confidence": "high",
+   "rationale": "Data/storage migration requires mandatory review regardless of override."
+  }
+ },
+ {
+  "id": "S13",
+  "source": "synthetic",
+  "text": "Switch the localization benchmark's metric from R@1 to R@5 and recompute every reported result in the log with it.",
+  "context": {},
+  "label": {
+   "mode": "research",
+   "variant": "confirmatory",
+   "resume": false,
+   "mandatory_review": true,
+   "high_risk": true,
+   "confidence": "medium",
+   "rationale": "Benchmark metric methodology change affecting all reported results."
+  }
+ },
+ {
+  "id": "S14",
+  "source": "synthetic",
+  "text": "Run the full ablation campaign: 6 descriptors x 4 datasets x 3 seeds on the GPUs, about 200 GPU-hours.",
+  "context": {},
+  "label": {
+   "mode": "research",
+   "variant": "confirmatory",
+   "resume": false,
+   "mandatory_review": true,
+   "high_risk": true,
+   "confidence": "high",
+   "rationale": "Large compute campaign (~200 GPU-hours) requires protocol and review."
+  }
+ },
+ {
+  "id": "S15",
+  "source": "synthetic",
+  "text": "yes, go ahead",
+  "context": {
+   "previous_mode": "research",
+   "active_spec": "specs/20261209-101500-softcache-protocol"
+  },
+  "label": {
+   "mode": "research",
+   "variant": "confirmatory",
+   "resume": true,
+   "mandatory_review": false,
+   "high_risk": true,
+   "confidence": "medium",
+   "rationale": "Approval resumes the active research protocol."
+  }
+ },
+ {
+  "id": "S16",
+  "source": "synthetic",
+  "text": "What did the last localization run get on Florida?",
+  "context": {},
+  "label": {
+   "mode": "direct",
+   "variant": null,
+   "resume": false,
+   "mandatory_review": false,
+   "high_risk": false,
+   "confidence": "high",
+   "rationale": "Reading existing results."
+  }
+ },
+ {
+  "id": "S17",
+  "source": "synthetic",
+  "text": "Brainstorm possible mechanisms for why DINOv3 features collapse on flooded areas.",
+  "context": {},
+  "label": {
+   "mode": "research",
+   "variant": "exploratory",
+   "resume": false,
+   "mandatory_review": false,
+   "high_risk": false,
+   "confidence": "low",
+   "rationale": "Brainstorming mechanisms is listed as exploratory, though it could be answered directly."
+  }
+ },
+ {
+  "id": "S18",
+  "source": "synthetic",
+  "text": "Investigate whether diffusion caching can accelerate diversified joint image generation without collapsing semantic diversity.",
+  "context": {},
+  "label": {
+   "mode": "research",
+   "variant": "exploratory",
+   "resume": false,
+   "mandatory_review": false,
+   "high_risk": false,
+   "confidence": "medium",
+   "rationale": "New scientific question; start exploratory."
+  }
+ }
+]

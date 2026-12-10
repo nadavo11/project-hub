@@ -55,6 +55,8 @@ const hubChatKit = (() => {
         send: 'M4 12l16-8-6 16-2.5-6.5z',
         dot: 'M12 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4z',
         hub: 'M4 6.5L12 3l8 3.5v11L12 21l-8-3.5z M4 6.5l8 3.5 8-3.5 M12 10v11',
+        flow: 'M6 3v7a4 4 0 0 0 4 4h9 M15 10l4 4-4 4 M6 21v-4',
+        spec: 'M7 3h10v18H7z M10 8h4 M10 12h4 M10 16h2',
         spark: 'M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9z M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z',
     };
     function icon(name, className = 'ic') {
@@ -784,7 +786,72 @@ const hubAgents = (() => {
             mode: pickerField('mode', 'Agent mode', 'plan'),
             effort: pickerField('effort', 'Reasoning effort', 'think'),
             permission: pickerField('permission', 'Tool permissions', 'shield'),
+            workflow: pickerField('workflow', 'Workflow', 'flow'),
         };
+        const WORKFLOW_CHOICES = [
+            { value: 'direct', name: 'Direct', description: 'Just do it: no spec, no extra process' },
+            { value: 'repair', name: 'Repair', description: 'Bounded diagnosis: reproduce, root cause, minimal fix, regression check' },
+            { value: 'software', name: 'Software', description: 'Vanilla Spec Kit: specify, plan, tasks, implement' },
+            { value: 'research:exploratory', name: 'Research · exploratory', description: 'Lightweight exploration note and small pilot' },
+            { value: 'research:confirmatory', name: 'Research · confirmatory', description: 'Pre-registered protocol, review, run, evaluate, decide' },
+        ];
+        const specButton = node('button', 'sb-spec');
+        specButton.type = 'button';
+        specButton.hidden = true;
+        specButton.setAttribute('aria-expanded', 'false');
+        const specText = node('span', 'sb-spec-text');
+        specButton.append(icon('spec'), specText);
+        const specPop = node('div', 'spec-pop');
+        specPop.hidden = true;
+        specPop.setAttribute('role', 'dialog');
+        specPop.setAttribute('aria-label', 'Active specification');
+        specButton.addEventListener('click', () => toggleSpec());
+        async function toggleSpec(force) {
+            const open = force ?? specPop.hidden;
+            specPop.hidden = !open;
+            specButton.setAttribute('aria-expanded', String(open));
+            if (!open) return;
+            const rect = specButton.getBoundingClientRect();
+            specPop.style.top = `${Math.round(rect.bottom)}px`;
+            specPop.style.left = `${Math.round(Math.max(8, Math.min(rect.left, window.innerWidth - 528)))}px`;
+            specPop.replaceChildren(el('div', 'ctx-pop-note', 'Loading…'));
+            const id = selected;
+            try {
+                const view = await api(`threads/${id}/spec`);
+                if (id !== selected || specPop.hidden) return;
+                renderSpec(view);
+            } catch (e) { specPop.replaceChildren(el('div', 'ctx-pop-note', e.message)); }
+        }
+        function renderSpec(view) {
+            const state = view.workflow || {};
+            const head = el('div', 'spec-pop-head', el('div', 'ctx-pop-title', `${state.mode || 'workflow'}${state.variant ? ' · ' + state.variant : ''}`),
+                el('code', 'spec-pop-path', view.spec || 'No specification bound'));
+            if (!view.bound) { specPop.replaceChildren(head, el('div', 'ctx-pop-note', 'The agent has not bound a spec or protocol to this thread yet.')); return; }
+            const files = view.files.map((file, index) => {
+                const box = el('details', 'spec-file');
+                box.open = index === 0;
+                const meta = file.tasks ? `${file.tasks.done}/${file.tasks.total} tasks` : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+                box.append(el('summary', '', el('span', 'spec-file-name', file.name), el('span', 'tl-meta', meta)),
+                    el('div', 'spec-file-body', md(file.text + (file.truncated ? '\n\n_(truncated)_' : ''))));
+                return box;
+            });
+            specPop.replaceChildren(head, el('div', 'spec-pop-note', 'Read live from the project directory; the files on disk are canonical.'), ...files);
+        }
+        const specWrap = el('div', 'spec-wrap', specButton);
+        // Lives on <body>: blurred ancestors would otherwise become the containing block of a fixed popover.
+        document.body.append(specPop);
+        abort.signal.addEventListener('abort', () => specPop.remove());
+        specPop.addEventListener('keydown', event => { if (event.key === 'Escape') { toggleSpec(false); specButton.focus(); } });
+        document.addEventListener('click', event => { if (!specWrap.contains(event.target) && !specPop.contains(event.target)) { specPop.hidden = true; specButton.setAttribute('aria-expanded', 'false'); } }, { signal: abort.signal });
+        specWrap.addEventListener('keydown', event => { if (event.key === 'Escape' && !specPop.hidden) { toggleSpec(false); specButton.focus(); } });
+        function updateSpecChip(thread) {
+            const state = thread.workflow_state || null;
+            specButton.hidden = !state?.spec || thread.workflow_router === 'off';
+            if (specButton.hidden) { specPop.hidden = true; return; }
+            specText.textContent = state.spec.split('/').pop();
+            specButton.title = `Active ${state.mode === 'research' ? 'research protocol' : 'specification'}: ${state.spec}`;
+            specButton.setAttribute('aria-label', `Show active specification ${state.spec}`);
+        }
         const contextButton = node('button', 'ctx-meter');
         contextButton.type = 'button';
         contextButton.hidden = true;
@@ -836,7 +903,7 @@ const hubAgents = (() => {
         });
         const projectSlot = node('span', 'sb-project');
         sessionBar.append(pickers.model.field, pickers.mode.field, pickers.effort.field, pickers.permission.field,
-            node('span', 'sb-spacer'), contextWrap, projectSlot, sessionCopy);
+            pickers.workflow.field, specWrap, node('span', 'sb-spacer'), contextWrap, projectSlot, sessionCopy);
 
         function configOptions(thread) {
             const config = thread?.config;
@@ -862,6 +929,7 @@ const hubAgents = (() => {
             return flatChoices(option?.options).find(item => String(item.value) === id)?.name || '';
         }
         function choicesFor(thread, name) {
+            if (name === 'workflow') return thread.workflow_router && thread.workflow_router !== 'off' ? WORKFLOW_CHOICES : [];
             if (name === 'permission') {
                 return [{ value: 'allow-all', name: 'Allow all tools', description: 'Tools run without asking' },
                     { value: 'ask', name: 'Ask before tools', description: 'Each tool call needs your approval' }];
@@ -886,7 +954,11 @@ const hubAgents = (() => {
             if (select.dataset.sig === signature || document.activeElement === select) return;
             select.dataset.sig = signature;
             const options = [];
-            if (name !== 'permission') {
+            if (name === 'workflow') {
+                const auto = new Option('Auto', '');
+                auto.title = 'Route each turn to the lightest sufficient workflow; the agent may correct it';
+                options.push(auto);
+            } else if (name !== 'permission') {
                 const label = choices.find(item => item.value === live)?.name || live;
                 options.push(new Option(label ? `Default (${label})` : 'Default', ''));
             }
@@ -959,6 +1031,7 @@ const hubAgents = (() => {
             if (!thread) return;
             for (const name of Object.keys(pickers)) fillPicker(name, thread);
             pickers.permission.field.hidden = false;
+            updateSpecChip(thread);
             updateContext();
             const backend = backendOf(thread);
             sessionText.textContent = thread.session_id.slice(0, 8);
@@ -1448,6 +1521,7 @@ const hubAgents = (() => {
                 else if (sessionNoise(event)) items.push({ type: 'session', row: event.id, event });
                 else if (kind === 'permission') { permissions.set(event.call_id, event); items.push({ type: 'permission', row: event.id, event }); }
                 else if (kind === 'usage') continue;
+                else if (kind === 'workflow') items.push({ type: 'workflow', row: event.id, event });
                 else if (['question', 'compaction', 'notify'].includes(kind)) items.push({ type: kind, row: event.id, event });
                 else items.push({ type: 'event', row: event.id, event });
             }
@@ -1514,6 +1588,7 @@ const hubAgents = (() => {
                 case 'thought': return cached(`thought:${item.event.id}`, String(item.event.updated), () => thoughtNode(item.event));
                 case 'plan': return cached(`plan:${context.job}`, `${item.event.id}|${item.event.updated}`, () => planNode(item.event));
                 case 'permission': return cached(`perm:${item.event.id}`, `${item.event.status}|${item.event.updated}`, () => lineNode('shield', `Permission ${item.event.status || 'requested'}`, item.event.text || item.event.data?.title || '', item.event));
+                case 'workflow': return cached(`wf:${item.event.id}`, String(item.event.updated), () => workflowLine(item.event));
                 case 'question': return cached(`q:${item.event.id}`, `${item.event.status}|${item.event.updated}`, () => questionLine(item.event));
                 case 'compaction': return cached(`c:${item.event.id}`, `${item.event.status}|${item.event.updated}`, () => lineNode('compact', item.event.status === 'running' ? 'Compacting context…' : item.event.status === 'failed' ? 'Context compaction failed' : 'Compacted context', '', item.event));
                 case 'notify': return cached(`n:${item.event.id}`, String(item.event.updated), () => {
@@ -1568,6 +1643,23 @@ const hubAgents = (() => {
         function lineNode(iconName, title, detail, event) {
             const row = el('div', `tl-line kind-${event.kind}`, icon(iconName), el('span', 'tl-line-title', title), detail ? el('span', 'tl-meta', hubChatKit.oneLine(detail, 140)) : null);
             row.title = `${hubChatKit.clock(event.created)} · ${event.kind}${detail ? `\n${detail}` : ''}`;
+            return row;
+        }
+        const WORKFLOW_SOURCES = { auto: 'auto-routed', override: 'your choice', resume: 'resumed', command: 'command', escalation: 'escalated', agent: 'agent' };
+        function workflowLine(event) {
+            const data = event.data || {};
+            const agent = data.agent;
+            const label = agent ? agent.label : data.label || event.text || data.mode;
+            const parts = [agent ? `agent corrected from ${data.label}` : WORKFLOW_SOURCES[data.source] || data.source];
+            if (data.mandatory?.length) parts.push(`mandatory: ${data.mandatory.join(', ')}`);
+            if (data.spec || data.resume) parts.push(`spec ${(data.spec || '').split('/').pop()}`);
+            if (!data.injected && data.flag === 'shadow') parts.push('shadow');
+            const row = lineNode('flow', `Workflow: ${label}`, parts.filter(Boolean).join(' · '), event);
+            row.classList.add('tl-workflow');
+            row.dataset.mode = (agent || data).mode || '';
+            if (!data.injected) row.dataset.shadow = 'true';
+            const reasons = (agent?.reasons?.length ? agent.reasons : data.reasons || []).join('; ');
+            row.title = `${row.title}${reasons ? `\nWhy: ${reasons}` : ''}${data.injected ? '\nGuidance was added to the agent prompt.' : '\nShadow mode: recorded only, the prompt was not changed.'}`;
             return row;
         }
         function questionLine(event) {

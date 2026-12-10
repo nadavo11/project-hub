@@ -1,0 +1,49 @@
+schema_version: "1.0"
+
+extension:
+  id: research
+  name: "ProjectHub Research Workflow"
+  version: "0.1.0"
+  description: "Exploratory and confirmatory scientific research on top of vanilla Spec Kit: assess, specify, design, review, pilot, run, evaluate, decide — with explicit falsification criteria and Research Log filing"
+  author: project-hub
+  repository: https://github.com/nadavo11/project-hub
+  license: MIT
+
+requires:
+  speckit_version: ">=1.5.0"
+
+provides:
+  commands:
+    - name: speckit.research.explore
+      file: commands/speckit.research.explore.md
+      description: "Lightweight exploratory research: bounded pilot, inspection or brainstorming with an objective, budget and observations (no formal protocol)"
+    - name: speckit.research.assess
+      file: commands/speckit.research.assess.md
+      description: "Assess a research direction: prior art, existing Log evidence, novelty and feasibility before committing to a protocol"
+    - name: speckit.research.specify
+      file: commands/speckit.research.specify.md
+      description: "Write the research specification: question, hypothesis, inputs/outputs and falsification criteria fixed before results are seen"
+    - name: speckit.research.design
+      file: commands/speckit.research.design.md
+      description: "Design the experiment: baselines, controls, ablations, datasets, metrics, seeds, compute budget and stopping rules"
+    - name: speckit.research.review
+      file: commands/speckit.research.review.md
+      description: "Independent methodological review of the protocol: confounds, leakage, unfair comparisons, weak criteria — before expensive runs"
+    - name: speckit.research.pilot
+      file: commands/speckit.research.pilot.md
+      description: "Run the smallest informative experiment that checks the pipeline and the protocol's assumptions"
+    - name: speckit.research.run
+      file: commands/speckit.research.run.md
+      description: "Execute the reviewed protocol reproducibly, recording configurations, seeds, artifacts and every deviation"
+    - name: speckit.research.evaluate
+      file: commands/speckit.research.evaluate.md
+      description: "Evaluate results against the pre-registered criteria: quantitative tables, qualitative examples and failure analysis"
+    - name: speckit.research.decide
+      file: commands/speckit.research.decide.md
+      description: "Record an evidence-backed CONTINUE / ITERATE / NO-GO / INCONCLUSIVE verdict and file it in the ProjectHub Research Log"
+
+tags:
+  - "research"
+  - "science"
+  - "experiments"
+  - "projecthub"
