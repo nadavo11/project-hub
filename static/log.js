@@ -817,14 +817,14 @@
         } else {
             const graph = mermaid(diagram.source, (ui?.report?.clientWidth || 0) - 70, hooks);
             const frame = el('div', 'log-diagram-frame');
-            frame.append(graph || el('p', 'iss-hint', 'This diagram type is not supported by the built-in renderer; its source is shown below.'));
-            box.append(frame);
             const source = el('details', 'log-source-box');
             source.append(el('summary', '', 'Diagram source'));
             const pre = el('pre', 'md-pre'); pre.append(el('code', '', diagram.source));
             source.append(pre);
-            if (!graph) source.open = true;
-            box.append(source);
+            if (graph) frame.append(graph);
+            else if (window.hubRich?.mermaidFallback) frame.append(hubRich.mermaidFallback(diagram.source, source, diagram.title || 'Diagram'));
+            else { frame.append(el('p', 'iss-hint', 'This diagram type is not supported by the built-in renderer; its source is shown below.')); source.open = true; }
+            box.append(frame, source);
         }
         if (diagram.caption) box.append(el('p', 'log-note', diagram.caption));
         return box;

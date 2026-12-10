@@ -292,3 +292,8 @@ a.rich-source-title:hover { color: var(--accent); text-decoration: underline; }
 .rich-corr-stats { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 @media (prefers-reduced-motion: reduce) { .rich-tab, .rich-details-summary::before { transition: none; } }
+
+/* full Mermaid (non-flowchart types), drawn as an inert image */
+.rich-mermaid { display: flex; justify-content: center; min-height: 40px; }
+.rich-mermaid-img { display: block; max-width: 100%; height: auto; cursor: zoom-in; }
+.rich-mermaid > .rich-notice { align-self: center; }

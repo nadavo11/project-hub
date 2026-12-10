@@ -285,13 +285,25 @@ def fences(markdown_text):
         i += 1
 
 
+# Diagram types rendered by the vendored Mermaid (flowchart/graph use the built-in renderer).
+MERMAID_TYPES = {t.lower() for t in (
+    "sequenceDiagram", "classDiagram", "classDiagram-v2", "stateDiagram", "stateDiagram-v2", "erDiagram", "gantt", "pie",
+    "journey", "gitGraph", "mindmap", "timeline", "quadrantChart", "xychart-beta", "xychart", "sankey-beta", "sankey",
+    "block-beta", "block", "packet-beta", "packet", "architecture-beta", "kanban", "requirementDiagram", "C4Context",
+    "C4Container", "C4Component", "C4Dynamic", "C4Deployment", "radar-beta", "treemap-beta")}
+
+
 def _mermaid_warnings(source):
     lines = [l.strip() for l in re.sub(r"%%.*$", "", source, flags=re.M).split("\n") if l.strip()]
+    if lines and lines[0] == "---" and "---" in lines[1:]:
+        lines = lines[lines.index("---", 1) + 1:]  # YAML front matter (title, config)
     head = lines[0] if lines else ""
     if re.match(r"^(flowchart|graph)\b", head, re.I):
         return []
     word = head.split()[0] if head else "(empty)"
-    return [f'unsupported diagram type "{word}": only flowchart/graph render; the source will be shown instead']
+    if word.startswith("%%{") or word.lower() in MERMAID_TYPES:
+        return []
+    return [f'unknown diagram type "{word}": expected one of flowchart, {", ".join(sorted(MERMAID_TYPES))}']
 
 
 def validate(markdown_text):

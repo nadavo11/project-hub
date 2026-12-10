@@ -981,21 +981,90 @@ const hubRich = (() => {
     }
 
     // ---------- mermaid ----------
+    // Flowcharts use the built-in renderer (clickable Log blocks, :::intervene). Every other diagram type
+    // lazy-loads the vendored Mermaid library: securityLevel strict, no HTML labels (no fetches while
+    // measuring text), and the SVG is shown as an <img>, where scripts and external loads never run.
+    let mermaidPromise = null, mermaidQueue = Promise.resolve(), mermaidSeq = 0;
+    function loadMermaid() {
+        return (mermaidPromise ||= new Promise((resolve, reject) => {
+            const s = document.createElement('script');
+            s.src = BASE + 'vendor/mermaid/mermaid.min.js';
+            s.async = true;
+            s.onload = () => {
+                const lib = window.mermaid;
+                if (!lib) { reject(new Error('the diagram library did not initialise')); return; }
+                lib.initialize({
+                    startOnLoad: false, securityLevel: 'strict', htmlLabels: false, flowchart: { htmlLabels: false },
+                    theme: 'dark', darkMode: true, fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+                    themeVariables: { background: 'transparent', primaryColor: '#232a3d', primaryBorderColor: '#7f97d6', lineColor: '#a6b0cc', fontSize: '14px' },
+                });
+                resolve(lib);
+            };
+            s.onerror = () => { mermaidPromise = null; reject(new Error('could not load the diagram library')); };
+            document.head.append(s);
+        }));
+    }
+    // Mermaid keeps global render state, so renders are serialised. Resolves to {url, width, height}.
+    function mermaidImage(source) {
+        const job = mermaidQueue.then(async () => {
+            const lib = await loadMermaid();
+            const id = `hub-mermaid-${++mermaidSeq}`;
+            // Off-screen but laid out: Mermaid measures text with getBBox, which fails under display:none.
+            const stage = el('div', '', undefined, { 'aria-hidden': 'true' });
+            for (const [k, v] of [['display', 'block'], ['position', 'fixed'], ['left', '-100000px'], ['top', '0'], ['width', '2000px'], ['visibility', 'hidden'], ['pointer-events', 'none']]) stage.style.setProperty(k, v, 'important');
+            document.body.append(stage);
+            try {
+                await lib.parse(source);
+                const { svg } = await lib.render(id, source, stage);
+                const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement;
+                if (root.localName !== 'svg') throw new Error('the diagram library returned no SVG');
+                const box = (root.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+                const [width, height] = box.length === 4 && box[2] > 0 && box[3] > 0 ? [box[2], box[3]] : [640, 360];
+                root.setAttribute('width', width);
+                root.setAttribute('height', height);
+                root.removeAttribute('style');
+                return { url: svgUrl(new XMLSerializer().serializeToString(root)), width, height };
+            } catch (e) {
+                throw new Error(String(e?.message || e).split('\n').filter(Boolean).slice(0, 3).join(' ').slice(0, 300));
+            } finally {
+                stage.remove();
+                document.getElementById(id)?.remove();
+                document.getElementById('d' + id)?.remove();
+            }
+        });
+        mermaidQueue = job.catch(() => {});
+        return job;
+    }
+    // A placeholder that becomes the Mermaid image, or an error notice (opening the source box) on failure.
+    function mermaidFallback(source, sourceBox, label = 'Diagram') {
+        const slot = el('div', 'rich-mermaid');
+        slot.append(notice('Rendering diagram…'));
+        mermaidImage(source).then(({ url, width, height }) => {
+            const item = { url, alt: label, label };
+            const img = el('img', 'rich-mermaid-img', undefined, { src: url, alt: label, width: String(Math.round(width)), height: String(Math.round(height)), tabindex: '0', role: 'button', 'aria-label': `Enlarge: ${label}` });
+            const open = () => openLightbox([item], 0);
+            img.addEventListener('click', open);
+            img.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+            slot.replaceChildren(img);
+        }, e => {
+            slot.replaceChildren(notice(`The diagram could not be rendered: ${e.message}`, 'warn'));
+            if (sourceBox) sourceBox.open = true;
+        });
+        return slot;
+    }
     function renderMermaid(source, host) {
         const fig = el('figure', 'rich-card rich-diagram');
         const frame = el('div', 'rich-diagram-frame');
         const width = (host?.clientWidth || host?.parentElement?.clientWidth || 640) - 34;
         let graph = null;
         try { graph = typeof hubDiagram !== 'undefined' ? hubDiagram.mermaid(source, width, { tooltips: true, wrapLR: true }) : null; } catch { graph = null; }
-        frame.append(graph || el('p', 'rich-notice', 'This diagram type is not supported by the built-in renderer; its source is shown below.'));
-        fig.append(frame);
         const details = el('details', 'rich-raw');
         details.append(el('summary', '', 'Diagram source'));
         const pre = el('pre', 'md-pre');
         pre.append(el('code', '', source));
         details.append(pre);
-        if (!graph) details.open = true;
-        fig.append(details);
+        frame.append(graph || mermaidFallback(source, details));
+        fig.append(frame, details);
         return fig;
     }
 
@@ -1532,5 +1601,5 @@ const hubRich = (() => {
         return picture(item, ctx, { className: 'md-img', onOpen: () => openLightbox([item], 0) });
     }
 
-    return { TYPES, ready, handles, block, validate, compileExpr, paretoFront, resolveSrc, fileUrl, linkFor, anchor, inlineImage, loadPlotly, get schema() { return schema; } };
+    return { TYPES, ready, handles, block, validate, compileExpr, paretoFront, mermaidFallback, resolveSrc, fileUrl, linkFor, anchor, inlineImage, loadPlotly, get schema() { return schema; } };
 })();

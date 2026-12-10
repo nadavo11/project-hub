@@ -101,15 +101,17 @@ class ValidatorTests(unittest.TestCase):
             "Intro", fence("metrics", {"items": [{"label": "AUC", "value": 0.77}]}),
             "```python\nprint(1)\n```",
             "```mermaid\nsequenceDiagram\n A->>B: hi\n```",
+            "```mermaid\n---\ntitle: t\n---\nnotADiagram\n a\n```",
             fence("callout", {"tone": "loud", "text": "x"}),
             "```chart\n{\"data\": [",
         ])
         results = rich_components.validate(text)
         self.assertEqual([(r["index"], r["type"], r["ok"]) for r in results],
-                         [(0, "metrics", True), (1, "mermaid", True), (2, "callout", False), (3, "chart", False)])
-        self.assertIn("unsupported diagram type", results[1]["warnings"][0])
-        self.assertEqual(results[2]["errors"], ["tone: must be one of: info, warning, success, failure"])
-        self.assertIn("fence is not closed", results[3]["warnings"][0])
+                         [(0, "metrics", True), (1, "mermaid", True), (2, "mermaid", True), (3, "callout", False), (4, "chart", False)])
+        self.assertEqual(results[1]["warnings"], [])
+        self.assertIn('unknown diagram type "notADiagram"', results[2]["warnings"][0])
+        self.assertEqual(results[3]["errors"], ["tone: must be one of: info, warning, success, failure"])
+        self.assertIn("fence is not closed", results[4]["warnings"][0])
 
     def test_nested_blocks_and_markdown_fences_are_validated(self):
         spec = {"tabs": [{"label": "a"}, {"label": "b", "blocks": [{"type": "chart", "spec": {"data": [{"a": 1}], "x": "q"}}, {"type": "mermaid"}]},
@@ -416,7 +418,7 @@ class RichBrowserTests(unittest.TestCase):
         self.page.wait_for_function("typeof hubRich !== 'undefined' && typeof hubMarkdown !== 'undefined'")
         self.page.add_style_tag(content="""
             html[data-rich-gallery], html[data-rich-gallery] body { height: auto; overflow: auto; }
-            html[data-rich-gallery] body > :not(#rich-gallery, dialog, #js-plotly-tester) { display: none !important; }
+            html[data-rich-gallery] body > :not(#rich-gallery, dialog, #js-plotly-tester, svg) { display: none !important; }
             #rich-gallery { max-width: 860px; margin: 0 auto; padding: 36px 28px 120px; }
             .g-msg { margin: 0 0 30px; font-size: 15px; line-height: 1.6; }
             .g-user { width: fit-content; max-width: 72%; margin-left: auto; padding: 10px 16px; border-radius: 18px;
@@ -627,6 +629,27 @@ class RichBrowserTests(unittest.TestCase):
                 self.page.evaluate("window.scrollBy(0, -40)")
                 self.page.wait_for_timeout(250)
                 self.page.screenshot(path=f"{target}/visual-{kind}.png")
+
+    def test_full_mermaid_renders_other_diagram_types_as_inert_images(self):
+        external = []
+        self.page.on("request", lambda r: external.append(r.url) if "tracker.test" in r.url else None)
+        self.open_gallery([("assistant", "\n\n".join([
+            "```mermaid\nsequenceDiagram\n  Q->>M: features\n  M-->>Q: matches\n```",
+            "```mermaid\nclassDiagram\n  class A[\"<img src=http://tracker.test/a.png onerror=window.__pwned=1>\"]\n```",
+            "```mermaid\nsequenceDiagram\n  A->>: broken\n```",
+            "```mermaid\nflowchart LR\n  a --> b\n```"]))])
+        diagrams = self.page.locator("#rich-gallery hub-rich[data-type=mermaid]")
+        self.page.wait_for_function("document.querySelectorAll('.rich-mermaid-img').length === 2 && document.querySelectorAll('.rich-mermaid .warn').length === 1")
+        self.page.wait_for_function("[...document.querySelectorAll('.rich-mermaid-img')].every(i => i.complete && i.naturalWidth > 0)")
+        src = diagrams.nth(0).locator("img").get_attribute("src")
+        self.assertTrue(src.startswith("data:image/svg+xml"))
+        self.assertGreater(diagrams.nth(0).locator("img").evaluate("i => i.naturalWidth"), 300)
+        self.assertIsNone(self.page.evaluate("window.__pwned || null"))
+        self.assertEqual(external, [])
+        self.assertIn("could not be rendered", diagrams.nth(2).inner_text())
+        self.assertTrue(diagrams.nth(2).locator("details.rich-raw").evaluate("d => d.open"))
+        self.assertEqual(diagrams.nth(3).locator("svg.log-flow").count(), 1)  # flowcharts keep the built-in renderer
+        self.assertEqual(self.page.locator("body > [id^=dhub-mermaid], body > #hub-mermaid-1").count(), 0)
 
     def test_expression_evaluator_is_safe(self):
         self.open_gallery([])
