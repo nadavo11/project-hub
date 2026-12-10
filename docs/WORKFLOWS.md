@@ -225,6 +225,87 @@ and the guard stays in `shadow`.
 On 1162 real historical permission requests, 11 were flagged (restarts, pushes, `rm -rf`). Those requests were also
 used during development.
 
+## Iteration 3: Direct-first judgment, native commands, behavioral evaluation, security
+
+### Final selection policy (`HUB_WORKFLOW_ROUTER=agent`)
+
+The agent decides, Direct first. The rule router is telemetry only (recorded as `advisory`, never shown to the
+agent). The hierarchy, in [`minimum-sufficient-process.instructions.md`](../workflows/governance/minimum-sufficient-process.instructions.md):
+
+1. Follow an explicit user instruction (`/speckit-*`, a picked mode, "just do it", "write a spec first").
+2. Continue an active spec or protocol bound to the thread.
+3. Otherwise work Direct: execute, verify, report.
+4. Escalate only when it changes the outcome: Repair for an unknown cause, Software for a lasting interface/schema/
+   storage/architecture change, Research for a claim that must hold up. Exploratory before confirmatory.
+5. Escalate mid-task when the scope changes; ask before irreversible or consequential actions.
+
+Markers are optional and invisible (`<!-- workflow: software -->`, `<!-- workflow-spec: specs/… -->`); telemetry
+lines are stripped from stored replies. A spec directory created during the turn is bound to the thread even
+without a marker. The visible `WORKFLOW-MODE:` form is still parsed.
+
+### Native slash commands
+
+Project skills (`.github|.claude|.agents/skills/*/SKILL.md`) are discovered per project and appear in the command
+palette with their description and `[arguments]` hint (source `skill`, scope `project`). On the ACP transport they
+are sent verbatim, so Copilot runs them natively. `/speckit.plan` (the Spec Kit docs' dotted form) is accepted and
+mapped to the skills-mode name `/speckit-plan`. The CLI transport runs with `--disable-slash-commands`, so there
+the command text reaches the agent as an ordinary instruction.
+
+### Calibration interface
+
+`python3 workflows/eval/calibration_page.py` writes `data/workflow-eval/calibration.html`, a self-contained page for
+the 18 operator items: one choice per item (Direct / Repair / Software / Research, *multiple acceptable*, research
+variant, note), earlier messages collapsed, reference labels hidden until *Lock & reveal*, and a one-line answer
+(`CAL1 N04:D N05:R …`) to paste back into the thread.
+
+### Security: what actually enforces what
+
+The deny-list guard (`HUB_WORKFLOW_GUARD`) stays in **shadow**. It is a pattern matcher, and pattern rules are
+speed bumps, not a boundary. Measured probes on this host (Copilot CLI 1.0.122):
+
+| Probe | Result |
+| --- | --- |
+| `copilot --deny-tool 'shell(git push)'` under `--allow-all`, direct `git push` | blocked |
+| same rule, `sh -c "git push …"` | **not blocked** |
+| same rule, agent writes `p.sh` containing `git push`, runs `sh p.sh` | **not blocked** |
+| `copilot --sandbox` (bubblewrap) | fails closed: every shell command errors, because `slirp4netns` is missing (root install) |
+
+Coverage by transport:
+
+| Transport | Permission requests | Hub can enforce | Bypass paths |
+| --- | --- | --- | --- |
+| Copilot ACP (default) | execute, edit, out-of-tree read (not in-tree reads) | yes, in `on_permission`; plus native `--deny-tool`/`--sandbox` through `HUB_ACP_DENY_TOOLS`, `HUB_ACP_SANDBOX=1` (opt-in) | indirect execution (`sh -c`, interpreters, written scripts), any credential already in the environment or `~/.git-credentials` |
+| Copilot CLI | none (`--allow-all --no-ask-user`) | no | everything |
+| Claude Code / agy | none (`--dangerously-skip-permissions`) | no | everything |
+| Codex | none (`--dangerously-bypass-approvals-and-sandbox`) | no | everything |
+| `hubctl run` / `run_background` | none (hub-side `Popen`) | no | everything the command does |
+
+Recommended controls, in order of value, none requiring approval for ordinary Python or shell:
+
+1. **Credential isolation.** No push-capable or account-wide token in the agents' environment. Use fine-grained,
+   repository-scoped, read-mostly PATs in a credential helper; give pushes to the operator or a separate identity.
+   This removes the impact of every bypass path above.
+2. **OS sandbox** for agent shells (`apt install slirp4netns` as root, then `HUB_ACP_SANDBOX=1`): filesystem
+   limited to the project and temp, git/gh credentials masked by Copilot's proxy, optional network policy.
+3. **Native deny rules** (`HUB_ACP_DENY_TOOLS="shell(git push);shell(systemctl)"`) as cheap speed bumps.
+4. **Store-level secret redaction** (`secret_redaction.py`, on by default; `HUB_REDACT_SECRETS=0` disables): every
+   value written to the agent database is scrubbed of GitHub, Anthropic, OpenAI, Hugging Face, Slack, AWS and GitLab
+   tokens, PEM private keys and URL credentials. A token pasted into a chat message is therefore stored as
+   `[REDACTED-SECRET]` and the agent never sees it: secrets belong in a credential store, not in chat.
+
+### Credential incident procedure
+
+An audit (fingerprints only, values never printed) found a fine-grained PAT pasted into hub chat copied into the
+agent database (live rows and freed pages), `workspace.json` (a todo), backups, and other agents' session logs.
+Copies created by this work were masked in place. Procedure:
+
+1. Revoke the exposed tokens on GitHub (Settings → Developer settings → Personal access tokens). Revocation is the
+   only complete remedy: copies remain in backups and logs.
+2. Create a replacement fine-grained, least-privilege PAT; store it with `git credential` or a `chmod 600` file,
+   never in chat, todos or prompts.
+3. With operator approval, while services are stopped: redact the affected rows, `VACUUM` the database (freed pages
+   keep old values), scrub `workspace.json` and its `.bak`, the dated backups and the affected session logs.
+
 ## Live demonstrations
 
 These are 9 scenarios with 10 turns. Each ran real Copilot over ACP with `HUB_WORKFLOW_ROUTER=on`, with 6 workers running concurrently. The project was an isolated demo project: a git repository with a seeded benchmark, a planted per-dimension normalisation bug and a public `score` schema. The router was **not** tuned to these prompts: its two misroutes were kept so we could observe whether the agent corrects them.
