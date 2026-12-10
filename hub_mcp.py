@@ -720,21 +720,28 @@ def _unservable_files(hub, rich_components, markdown):
     def walk(value):
         if isinstance(value, dict):
             for key, item in value.items():
+                if key == "source" and value.get("type") == "mermaid":
+                    continue  # nested mermaid block: diagram text, not a file
                 if key in FILE_KEYS and isinstance(item, str):
                     found.append(item)
+                elif key == "text" and isinstance(item, str):
+                    scan(item)  # tabs/details sections may embed fenced blocks
                 else:
                     walk(item)
         elif isinstance(value, list):
             for item in value:
                 walk(item)
 
-    for _line, info, body, _closed in rich_components.fences(markdown):
-        if info == "mermaid":
-            continue
-        try:
-            walk(json.loads(body))
-        except ValueError:
-            continue
+    def scan(text):
+        for _line, info, body, _closed in rich_components.fences(text):
+            if info == "mermaid":
+                continue
+            try:
+                walk(json.loads(body))
+            except ValueError:
+                continue
+
+    scan(markdown)
     warnings = []
     for ref in dict.fromkeys(found):
         if re.match(r"^(https?:|data:|log-asset:|log#|project:|#|mailto:)", ref.strip()) or "\n" in ref:

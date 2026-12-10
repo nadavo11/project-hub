@@ -335,6 +335,11 @@ class HubMcpTests(unittest.TestCase):
         clean = self.mcp.call("validate_components", markdown="```overlay\n" + json.dumps(
             {"base": "mask.png", "layers": [{"src": "log-asset:run1/curve.png", "label": "Asset"}]}) + "\n```")
         self.assertEqual(clean["structuredContent"]["file_warnings"], [])
+        nested = {"tabs": [{"label": "Flow", "blocks": [{"type": "mermaid", "source": "flowchart LR; a-->b"}]},
+                           {"label": "Mask", "text": "```image\n" + json.dumps({"src": "gone.png"}) + "\n```"}]}
+        result = self.mcp.call("validate_components", markdown="```tabs\n" + json.dumps(nested) + "\n```")
+        self.assertTrue(result["structuredContent"]["ok"], result)
+        self.assertEqual(result["structuredContent"]["file_warnings"], ["gone.png: file not found"])
 
     def test_validate_components_accepts_files_in_other_registered_projects(self):
         if not (ROOT / "rich_components.py").exists():
