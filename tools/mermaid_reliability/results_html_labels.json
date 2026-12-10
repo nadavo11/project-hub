@@ -1,0 +1,401 @@
+{
+ "valid/sequence": {
+  "ok": true,
+  "ms": 34.09999990463257,
+  "bytes": 24479,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "valid/class": {
+  "ok": true,
+  "ms": 159.89999985694885,
+  "bytes": 18123,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "valid/state": {
+  "ok": true,
+  "ms": 37.60000014305115,
+  "bytes": 29532,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "valid/er": {
+  "ok": true,
+  "ms": 22.899999856948853,
+  "bytes": 21280,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "valid/gantt": {
+  "ok": true,
+  "ms": 14.200000047683716,
+  "bytes": 11257,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "valid/pie": {
+  "ok": true,
+  "ms": 44.69999980926514,
+  "bytes": 4328,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "valid/journey": {
+  "ok": true,
+  "ms": 7.5,
+  "bytes": 8749,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "valid/gitGraph": {
+  "ok": true,
+  "ms": 16.200000047683716,
+  "bytes": 11649,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "valid/mindmap": {
+  "ok": true,
+  "ms": 48.700000047683716,
+  "bytes": 31743,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "valid/timeline": {
+  "ok": true,
+  "ms": 10.400000095367432,
+  "bytes": 17670,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "valid/quadrant": {
+  "ok": true,
+  "ms": 9,
+  "bytes": 5788,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "valid/xychart": {
+  "ok": true,
+  "ms": 14.5,
+  "bytes": 7940,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "valid/sankey": {
+  "ok": true,
+  "ms": 8.299999952316284,
+  "bytes": 5746,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "valid/block": {
+  "ok": true,
+  "ms": 15,
+  "bytes": 10511,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "valid/packet": {
+  "ok": true,
+  "ms": 7.400000095367432,
+  "bytes": 3668,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "valid/architecture": {
+  "ok": true,
+  "ms": 34.200000047683716,
+  "bytes": 9234,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "valid/kanban": {
+  "ok": true,
+  "ms": 14.199999809265137,
+  "bytes": 18254,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "valid/requirement": {
+  "ok": true,
+  "ms": 21.40000009536743,
+  "bytes": 13858,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "valid/c4": {
+  "ok": true,
+  "ms": 24.799999952316284,
+  "bytes": 22976,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "valid/radar": {
+  "ok": true,
+  "ms": 9.200000047683716,
+  "bytes": 6583,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "valid/treemap": {
+  "ok": true,
+  "ms": 17.90000009536743,
+  "bytes": 6105,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "malformed/unknown_type": {
+  "ok": false,
+  "stage": "parse",
+  "ms": 8.399999856948853,
+  "pwned": null
+ },
+ "malformed/broken_sequence": {
+  "ok": false,
+  "stage": "parse",
+  "ms": 1.2000000476837158,
+  "pwned": null
+ },
+ "malformed/broken_pie": {
+  "ok": false,
+  "stage": "parse",
+  "ms": 1.6999998092651367,
+  "pwned": null
+ },
+ "malformed/empty": {
+  "ok": false,
+  "stage": "parse",
+  "ms": 0.9000000953674316,
+  "pwned": null
+ },
+ "malformed/unclosed_class": {
+  "ok": false,
+  "stage": "parse",
+  "ms": 1.5,
+  "pwned": null
+ },
+ "malformed/huge_gantt": {
+  "ok": true,
+  "ms": 68.79999995231628,
+  "bytes": 158089,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "hostile/script_label": {
+  "ok": true,
+  "ms": 7.5,
+  "bytes": 24135,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "hostile/img_onerror": {
+  "ok": true,
+  "ms": 6.700000047683716,
+  "bytes": 24047,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "hostile/init_loose": {
+  "ok": true,
+  "ms": 14.799999952316284,
+  "bytes": 15695,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "hostile/js_link": {
+  "ok": true,
+  "ms": 11.200000047683716,
+  "bytes": 15347,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "hostile/state_html": {
+  "ok": true,
+  "ms": 13.900000095367432,
+  "bytes": 8493,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "hostile/pie_title_xss": {
+  "ok": true,
+  "ms": 3.9000000953674316,
+  "bytes": 4014,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "hostile/mindmap_xss": {
+  "ok": true,
+  "ms": 13.799999952316284,
+  "bytes": 27442,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "hostile/ext_url_label": {
+  "ok": true,
+  "ms": 7.1000001430511475,
+  "bytes": 24214,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "hostile/ext_url_flow": {
+  "ok": true,
+  "ms": 16.299999952316284,
+  "bytes": 15686,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "hostile/ext_url_mind": {
+  "ok": true,
+  "ms": 12.299999952316284,
+  "bytes": 27865,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "hostile/ext_style_url": {
+  "ok": true,
+  "ms": 9.599999904632568,
+  "bytes": 8950,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "hostile/external_icon": {
+  "ok": true,
+  "ms": 12.799999952316284,
+  "bytes": 4180,
+  "unsafe": [],
+  "leftovers": 0,
+  "pwned": null
+ },
+ "concurrency": {
+  "ok": 20,
+  "n": 20,
+  "ms": 170.79999995231628
+ },
+ "img_decode": {
+  "sequence": [
+   174,
+   150
+  ],
+  "class": [
+   137,
+   150
+  ],
+  "state": [
+   152,
+   150
+  ],
+  "er": [
+   73,
+   150
+  ],
+  "gantt": [
+   300,
+   35
+  ],
+  "pie": [
+   198,
+   150
+  ],
+  "journey": [
+   732,
+   565
+  ],
+  "gitGraph": [
+   214,
+   150
+  ],
+  "mindmap": [
+   52,
+   150
+  ],
+  "timeline": [
+   275,
+   150
+  ],
+  "quadrant": [
+   150,
+   150
+  ],
+  "xychart": [
+   210,
+   150
+  ],
+  "sankey": [
+   225,
+   150
+  ],
+  "block": [
+   300,
+   49
+  ],
+  "packet": [
+   300,
+   18
+  ],
+  "architecture": [
+   255,
+   150
+  ],
+  "kanban": [
+   300,
+   70
+  ],
+  "requirement": [
+   66,
+   150
+  ],
+  "c4": [
+   253,
+   150
+  ],
+  "radar": [
+   150,
+   150
+  ],
+  "treemap": [
+   300,
+   112
+  ]
+ },
+ "external_requests": [
+  "local-miss:x",
+  "http://tracker.test/cls.png",
+  "http://tracker.test/mind.png"
+ ],
+ "page_errors": []
+}
