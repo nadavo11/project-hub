@@ -1222,7 +1222,7 @@ class AgentStore:
             path = self.directory / "attachments" / f"{int(thread_id)}-{digest}.md"
             path.parent.mkdir(parents=True, exist_ok=True)
             if not path.exists():
-                path.write_text(attachment, encoding="utf-8")
+                path.write_text(secret_redaction.redact(attachment), encoding="utf-8")
             content = f"[[attachment:pasted-text.md|{len(attachment)}|{path}]]\nThe user's message was too long to send inline and was saved as the Markdown file above. Read that file in full and treat its contents as the user's message."
             if note.strip():
                 content += f"\n\n{note.strip()[:2000]}"

@@ -1088,7 +1088,7 @@ class Coordinator:
             if decision is None:
                 return None
             job["workflow_block"] = block
-            job["workflow_since"] = time.time() - 1
+            job["workflow_specs"] = workflow_hub.spec_dirs(project_dir)
             job["workflow_env"] = workflow_hub.host_env(job.get("workflow_state"), project_dir)
             self.store.record(job, "workflow", "route", text=decision.label, status=workflow_hub.flag(),
                               data=workflow_hub.event_data(decision, block))
@@ -1105,7 +1105,7 @@ class Coordinator:
                 return
             project_dir = project_directory(job.get("project", "")) or None
             before = workflow_hub.load_state(self.store.workflow_state(job["thread"]))
-            state, agent = workflow_hub.after_turn(before, decision, reply, project_dir, job.get("workflow_since"))
+            state, agent = workflow_hub.after_turn(before, decision, reply, project_dir, job.get("workflow_specs"))
             self.store.set_workflow_state(job["thread"], state)
             update = {}
             if agent is not None and (agent.mode, agent.variant) != (decision.mode, decision.variant):

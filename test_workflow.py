@@ -206,15 +206,19 @@ class AgentNativeTests(unittest.TestCase):
         state, _ = workflow_hub.after_turn(None, decision, "Done.\n<!-- workflow: research (exploratory) -->")
         self.assertEqual((state["mode"], state["variant"]), ("research", "exploratory"))
         self.assertEqual(workflow_hub.strip_telemetry("Done.\n<!-- workflow: research -->\nNext."), "Done.\nNext.")
-        with tempfile.TemporaryDirectory() as root:
-            since = os.path.getmtime(root) - 1
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"HUB_WORKFLOW_ROUTER": "agent"}):
+            before = workflow_hub.spec_dirs(root)
             spec = Path(root) / "specs" / "001-export"
             spec.mkdir(parents=True)
             (spec / "spec.md").write_text("# Export\n")
-            state, _ = workflow_hub.after_turn(None, decision, "Spec drafted.", root, since)
+            state, _ = workflow_hub.after_turn(None, decision, "Spec drafted.", root, before)
             self.assertEqual((state["mode"], state["spec"]), ("software", "specs/001-export"))
-            # Only a directory started during this turn binds; an older one does not.
-            self.assertIsNone(workflow_hub.after_turn(None, decision, "ok", root, since + 3600)[0])
+            # Editing a spec that existed before the turn does not bind the thread.
+            (spec / "spec.md").write_text("# Export v2\n")
+            self.assertIsNone(workflow_hub.after_turn(None, decision, "ok", root, workflow_hub.spec_dirs(root))[0])
+            # In shadow mode nothing binds without an explicit marker.
+            with patch.dict(os.environ, {"HUB_WORKFLOW_ROUTER": "shadow"}):
+                self.assertIsNone(workflow_hub.after_turn(None, decision, "ok", root, before)[0])
 
     def test_explicit_choice_is_honoured_without_rule_escalation(self):
         decision, block = self.decide("drop the legacy table", workflow="direct")

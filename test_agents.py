@@ -40,6 +40,9 @@ class AgentStoreTests(unittest.TestCase):
         self.assertNotIn("A1b2C3d4A1b2", dump)
         self.assertNotIn("Z9y8Z9y8", dump)
         self.assertIn("[REDACTED-SECRET]", dump)
+        pasted = self.store.submit(thread["id"], {"attachment": f"log line\nGH_TOKEN={token}\n", "nonce": "paste"})
+        path = Path(pasted["text"].split("|")[2].split("]]")[0])
+        self.assertNotIn("A1b2C3d4A1b2", path.read_text())
 
     def test_thread_model_must_be_in_fetched_list_and_reaches_the_job(self):
         with patch("agent_chat.fetch_models", return_value=[{"id": "gpt-x", "name": "GPT X", "cost": "low", "default": False}]):

@@ -184,19 +184,22 @@ def normalize_command(text, names=None):
     return f"{match.group(1)}/{name}{text[match.end():]}"
 
 
-def new_spec(project_dir, since):
-    """The single spec/protocol directory under specs/ created or started during this turn, or ''."""
-    if not project_dir or not since:
+def spec_dirs(project_dir):
+    """Names of the directories under specs/ (snapshot taken before a turn)."""
+    root = Path(project_dir) / "specs" if project_dir else None
+    return sorted(p.name for p in root.iterdir() if p.is_dir()) if root and root.is_dir() else []
+
+
+def new_spec(project_dir, before):
+    """The single spec/protocol directory under specs/ created during this turn (absent from `before`), or ''."""
+    if not project_dir or before is None:
         return ""
     root = Path(project_dir) / "specs"
     if not root.is_dir():
         return ""
-    found = []
-    for path in root.iterdir():
-        files = [path / name for name in CANONICAL] if path.is_dir() else []
-        stamps = [item.stat().st_mtime for item in files if item.is_file()]
-        if stamps and min(stamps) >= since:
-            found.append(path)
+    known = set(before)
+    found = [path for path in root.iterdir() if path.is_dir() and path.name not in known
+             and any((path / name).is_file() for name in CANONICAL)]
     return valid_spec(project_dir, str(found[0].relative_to(Path(project_dir)))) if len(found) == 1 else ""
 
 
@@ -209,17 +212,18 @@ def _mode_for_spec(project_dir, spec):
     return {"mode": "software", "variant": "", "reason": "new spec"}
 
 
-def after_turn(state, decision, reply, project_dir=None, since=None):
+def after_turn(state, decision, reply, project_dir=None, before=None):
     """New thread state and the agent's accepted correction (Decision or None) after a completed turn.
 
-    Markers are optional: a spec directory created during the turn binds itself (continuation without markers)."""
+    Markers are optional under `agent`/`on`: a spec directory created during the turn binds itself. `before` is the
+    spec_dirs() snapshot taken when the turn started; in shadow mode nothing binds without an explicit marker."""
     markers = router.parse_markers(reply)
     if "spec" in markers:
         markers["spec"] = valid_spec(project_dir, markers["spec"])
         if not markers["spec"]:
             markers.pop("spec")
     if "spec" not in markers and not (load_state(state) or {}).get("spec"):
-        spec = new_spec(project_dir, since)
+        spec = new_spec(project_dir, before) if flag() in ("on", "agent") else ""
         if spec:
             markers["spec"] = spec
             markers.setdefault("mode", _mode_for_spec(project_dir, spec))
