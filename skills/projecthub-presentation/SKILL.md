@@ -1,12 +1,12 @@
 ---
 name: projecthub-presentation
-description: Rich-reply component schemas and presentation guide for ProjectHub chat threads (chart, table, metrics, images, compare, overlay, sources, links, artifact, callout, mermaid). Use when answering in a ProjectHub hub thread with results, pipelines, benchmarks, model comparisons, computer-vision outputs, papers, failed experiments, campaign summaries, Research Log links, or long-running background work that needs a registered wake-up.
+description: Rich-reply component schemas and presentation guide for ProjectHub chat threads (chart, table, metrics, images, compare, overlay, sources, links, artifact, callout, tabs, details, figure, demo, correspondences, scene3d, map, mermaid). Use when answering in a ProjectHub hub thread with results, pipelines, benchmarks, model comparisons, computer-vision outputs, papers, failed experiments, campaign summaries, Research Log links, or long-running background work that needs a registered wake-up.
 ---
 
 # ProjectHub presentation
 
-ProjectHub chat renders Markdown, KaTeX (`$…$`, `$$…$$`), Mermaid flowcharts and the **rich component
-blocks** below. This skill tells you which block to use, its exact schema, and what a good answer looks like.
+ProjectHub renders Markdown, KaTeX (`$…$`, `$$…$$`), Mermaid diagrams and the **rich component
+blocks** below, identically in Chat, Notes, Issues and Research Log reports. This skill tells you which block to use, its exact schema, and what a good answer looks like.
 The source of truth for the schema is `static/rich-schema.json` in the hub repository. Check a draft before sending it with the
 `validate_components` tool, or `python3 <hub>/rich_components.py reply.md`.
 
@@ -24,6 +24,14 @@ Run `log_search` first (then `log_get` on the best hits) and cite `log#N`. If MC
 | What have we achieved / status | `metrics` (counts, best numbers) + `links` to key log entries + one `chart` only if a real trend exists |
 | How does the method work | mermaid flowchart (inputs → stages with shapes → outputs, `:::intervene`) + key equation + `log#N` |
 | Compare methods / runs | `table` with `better`; `compare` images on the same input |
+| Speed vs accuracy trade-off | `chart` scatter with `point_labels` + `pareto` |
+| Uncertainty over a sweep | `chart` line with `band_lower`/`band_upper` (say how the band was computed) |
+| Geometry, frames, architecture schematic | `figure` (inline SVG); add `"illustrative": true` if not drawn from data |
+| Intuition for a parameter or formula | `demo` (sliders → formula, text, plot) |
+| Feature matches between two images | `correspondences` (inliers/outliers from the real run) |
+| 3D reconstruction, poses, point cloud | `scene3d` (points/PLY + camera frusta + trajectory) |
+| Locations, tracks, search areas | `map` (offline, over a local georeferenced image) |
+| Long answer with several facets | `tabs` (Result / Method / Data); derivations and raw tables in `details` |
 | Simple factual / general | plain prose, no components |
 
 No data for a visual → say so; never draw invented numbers.
@@ -46,6 +54,12 @@ No data for a visual → say so; never draw invented numbers.
   `#chat/N/thread/M`, `#issues/N`, `project:<id>` or `http(s)://…`. A bare `log#N` in prose becomes a link. Get
   verified targets from `hub_links`.
 - A block that is invalid renders as an error card, while the rest of the message still renders. Validate rather than guess.
+- **Outside chat** (Notes, Research Log bodies) there is no thread folder: images, PLY files and map images must be
+  `log-asset:<rel>` (copy them under `data/log-assets/` first) or a `data:` image.
+- `illustrative: true` (chart, figure, demo, scene3d) shows an **Illustrative** badge. Use it for synthetic or explanatory
+  content; never for measured results. `demo` is illustrative by default.
+- Nothing in a block executes: SVG and Mermaid output are shown as images, `demo` expressions are a small arithmetic
+  language, and `map` never fetches tiles.
 
 ## 2. Schemas (`*` = required, `[default]`)
 
@@ -67,6 +81,10 @@ No data for a visual → say so; never draw invented numbers.
 | `horizontal` | Bar only. |
 | `bins` | Histogram only. |
 | `reference` | `[{value*, axis x\|y [y], label}]`, e.g. a baseline to beat. |
+| `band_lower`, `band_upper` | Columns (aligned with `y`) with the edges of a shaded band, e.g. a 95% CI. Give both. |
+| `point_labels` | Scatter only: a column whose values label each point. |
+| `pareto` | Scatter only: `{x*: lower\|higher, y*: lower\|higher}` draws the Pareto front over all points. |
+| `illustrative` | Badge for synthetic data. |
 | `height` 180–900 [340] | Chart height. |
 
 **table** is sortable and highlights the best value in each column.
@@ -112,13 +130,57 @@ No data for a visual → say so; never draw invented numbers.
 
 **callout** has `text`* (markdown, ≤4000), `tone` info|warning|success|failure [info] and `title`.
 
-**mermaid** is plain source, not JSON. Supported:
-- directions: `flowchart`/`graph` with LR|RL|TB|TD|BT;
-- node shapes: `[ ]`, `( )`, `{ }`, `(( ))`, `([ ])`, `[[ ]]`, `[( )]`, `{{ }}`;
-- edges: `-->`, `-- label -->`, `-->|label|`, `-.->`, `==>`, and `A & B --> C`;
-- `:::intervene` marks an intervention point.
+**tabs** shows 2–8 related views; only the open tab is built.
+- `tabs`* items: `label`* (≤40) and at least one of `text` (markdown, may contain fences) or `blocks`.
+- `blocks` are nested components: `[{"type": "chart", "spec": {…}}]` or `[{"type": "mermaid", "source": "flowchart LR …"}]`.
+- `selected` [0], `title`, `caption`.
 
-Other Mermaid diagram types only show their source, so use flowcharts.
+**details** is a collapsible section, closed by default and built on first open.
+- `summary`* (≤200), and at least one of `text` or `blocks` (as in tabs); `open` [false].
+
+**figure** is a precise vector drawing written as inline SVG, shown as an inert image (click to enlarge).
+- `svg`* (`<svg …>…</svg>`, ≤150 KB): use explicit colours, a `viewBox`, and the system font.
+- `alt`, `background` none|paper|dark [none], `max_height`, `illustrative`.
+
+**demo** is an interactive explainer without code: controls drive templates.
+- `params`* (1–8): `{id*, label, control range|select|toggle [range], min, max, step, value, unit, options [{value*, label}]}`.
+- `derived`: named expressions evaluated after the params, e.g. `{"fwhm": "2*sqrt(2*log(2))*sigma"}`.
+- At least one of `svg`, `tex` (display LaTeX), `text` (markdown) or `plot`. Templates insert `{{expr}}` or `{{expr | digits}}`.
+- `plot`: `{x_range*: [expr, expr], series*: [{y*: expr in x, label, colour}], y_range, points [{x*, y*, label}], samples, x_label, y_label, height}`.
+- Expressions: numbers, params, `x`, `+ - * / ^ %`, comparisons, `a ? b : c`, `pi`, `e`, and the usual maths functions
+  (`sin … atan2`, `exp`, `log`, `sqrt`, `abs`, `min`, `max`, `clamp`, `round`, `hypot`, …). Anything else is an error.
+
+**correspondences** draws matches between two images.
+- `left`* and `right`*: `{src*, label, caption, alt}`.
+- `matches`: `[x1, y1, x2, y2]` or `[x1, y1, x2, y2, inlier]` (≤5000); `max_lines` [400] caps drawn lines, counts use all.
+- `coords` pixels|normalized [pixels], `layout` horizontal|vertical, `keypoints {left, right}`, `boxes {left, right}` with `[{box*: [x, y, w, h], label, colour}]`.
+
+**scene3d** is an interactive WebGL view (orbit, pan, zoom, layer toggles), loaded when scrolled into view.
+- At least one of `points`, `cameras`, `lines`, `meshes`. Coordinates are scene units; `up` z|y|-y [z] (use `-y` for
+  OpenCV/COLMAP worlds). `axes` [true], `grid` [true], `height` 200–900 [440], `illustrative`.
+- `points` (≤8 clouds): exactly one of `positions` (`[[x, y, z]]`, ≤50 000) or `src` (a `.ply` file, binary or ASCII,
+  vertex colours used); colour by `colours` (`[[r, g, b]]` 0–255), `values` (viridis ramp) or `colour`; `size` px [2]; `label`.
+- `cameras` (≤500): `position`*, at most one of `rotation` (3×3 camera-to-world, rows, OpenCV: x right, y down, z
+  forward) or `look_at` (default: the scene centre); `fov` (vertical degrees) [60], `aspect` [1.333], `size`, `label`, `colour`.
+- `lines`: `{points*: [[x, y, z]], label, colour, closed}`; `meshes`: `{vertices*, faces* [[i, j, k]], label, colour, opacity, wireframe}`;
+  `labels`: `[{position*, text*}]`.
+- Pages keep at most 6 live 3D views; ones scrolled away pause to a snapshot and resume when scrolled back.
+
+**map** is an offline map: nothing is fetched from the internet.
+- At least one of `layers` or `image`. `image`: `{src*, bounds*: [[south, west], [north, east]], label, opacity}`, a north-up
+  image whose edges lie on those latitudes/longitudes (orthophoto, rendered map, heatmap).
+- `layers` (≤20): `{type*: points|line|polygon, coords*: [[lat, lon]], labels (per point), label, colour, radius, fill_opacity, dashed}`.
+- Shows a graticule, scale bar and north arrow; wheel zooms around the cursor, drag pans, hover shows coordinates.
+  Projection: local equirectangular (fine for city-scale areas, not continents).
+
+**mermaid** is plain source, not JSON.
+- **Flowcharts** (`flowchart`/`graph`, LR|RL|TB|TD|BT) use the hub's own renderer: clickable nodes in Log reports and
+  `:::intervene` to mark an intervention point. Node shapes `[ ]`, `( )`, `{ }`, `(( ))`, `([ ])`, `[[ ]]`, `[( )]`, `{{ }}`;
+  edges `-->`, `-- label -->`, `-->|label|`, `-.->`, `==>`, `A & B --> C`.
+- **Every other Mermaid type** is rendered by Mermaid itself (strict security, no HTML labels) as an image: sequenceDiagram,
+  classDiagram, stateDiagram(-v2), erDiagram, gantt, pie, journey, gitGraph, mindmap, timeline, quadrantChart,
+  xychart-beta, sankey-beta, block-beta, packet-beta, architecture-beta, kanban, requirementDiagram, C4*, radar-beta,
+  treemap-beta. Invalid source shows the parse error and the source. The library (≈5.7 MB) loads on first use.
 
 ## 3. Selection guide
 
@@ -132,9 +194,16 @@ Other Mermaid diagram types only show their source, so use flowcharts.
 | Input vs output, or A vs B on the same image | `compare` | Two separate images |
 | Masks or heatmaps on an image | `overlay` | Pre-blended screenshots only |
 | Pipeline or algorithm | `mermaid` flowchart (inputs → stages → outputs) | ASCII art |
+| Protocol, state machine, schedule | `mermaid` sequenceDiagram / stateDiagram / gantt | A numbered list of messages |
+| Coordinate frames, projection geometry | `figure` (SVG drawing) | A diagram described in words |
+| How a parameter changes behaviour | `demo` with a slider | Five static plots |
+| Matches between two images | `correspondences` | A side-by-side screenshot with no counts |
+| Camera poses, point clouds, trajectories | `scene3d` | Matplotlib 3D screenshots |
 | Papers, repos, datasets you used | `sources` | Bare URLs scattered in text |
 | Hub navigation (log, threads, apps) | `links`, or inline `log#N` | Invented anchors |
-| Spatial or map data, or a rich report | `links` → `project:<id>` (Atlas app), or `artifact` | A map described in words |
+| Locations, errors on the ground, search areas | `map` over the local orthophoto (offline) | A map described in words |
+| A full app or rich report | `links` → `project:<id>` (Atlas app), or `artifact` | Screenshots of the app |
+| Long answer: result + method + data | `tabs`; derivations, raw tables in `details` | One very long scroll |
 | Caveats, failures, decisions | `callout` (`warning`/`failure`/`success`) | Hiding them in a footnote |
 
 Default to **no component** for short or simple answers. One good visual beats five weak ones.
@@ -145,8 +214,8 @@ better than a sentence can.
 - Never invent numbers, sources, paths or links. Read them from files and tools: `log_get`, `log_search`,
   `hub_links` and `list_projects`.
 - Say what each number is: the metric definition, the dataset or split, n, units, and the source (`log#N` or a file).
-- Separate **measured**, **reported** (from a paper or log) and **hypothesis/illustrative**. If an illustrative
-  figure uses made-up values, its caption must say "illustrative".
+- Separate **measured**, **reported** (from a paper or log) and **hypothesis/illustrative**. If a figure uses made-up
+  values, set `"illustrative": true` (where available) and say so in the caption.
 - Compare like with like. Flag numbers from a subset, a different protocol or a different resolution in a `warning` callout.
 - Report negative results plainly, using a `failure` callout that gives what was expected, what happened and why it matters.
 
@@ -242,6 +311,41 @@ flowchart LR
   A[Query image 3x512x512] --> B[Encoder: features 256x64x64]
   B --> C{Matcher}:::intervene
   C --> D[(Correspondences)] --> E[RANSAC pose]
+```
+
+```mermaid
+sequenceDiagram
+  Agent->>Hub: reply with fenced blocks
+  Hub->>Browser: markdown
+  Browser-->>Browser: validate + render (no agent code runs)
+```
+
+```tabs
+{"tabs": [{"label": "Result", "blocks": [{"type": "metrics", "spec": {"items": [{"label": "AUC@10", "value": 0.931, "href": "log#1"}]}}]}, {"label": "Method", "blocks": [{"type": "mermaid", "source": "flowchart LR\n  a[Image] --> b[Matcher]:::intervene --> c[Pose]"}]}]}
+```
+
+```details
+{"summary": "Derivation", "text": "With $n$ trials the Wilson interval is $$\\frac{\\hat p + z^2/2n \\pm z\\sqrt{\\hat p(1-\\hat p)/n + z^2/4n^2}}{1 + z^2/n}.$$"}
+```
+
+```figure
+{"title": "Pinhole projection", "illustrative": true, "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 120'><line x1='20' y1='60' x2='280' y2='60' stroke='#8fb3ff'/><circle cx='60' cy='60' r='4' fill='#f3cf86'/><text x='52' y='84' fill='#adb6ce' font-size='12'>C</text></svg>"}
+```
+
+```demo
+{"title": "Gaussian width", "params": [{"id": "sigma", "label": "σ", "min": 0.3, "max": 3, "step": 0.1, "value": 1}], "derived": {"fwhm": "2*sqrt(2*log(2))*sigma"}, "text": "FWHM = **{{fwhm | 2}}**", "plot": {"x_range": ["-6", "6"], "series": [{"y": "exp(-x^2/(2*sigma^2))", "label": "g(x)"}]}}
+```
+
+```correspondences
+{"left": {"src": "outputs/query.jpg", "label": "Query"}, "right": {"src": "outputs/ref.jpg", "label": "Reference"}, "matches": [[12, 40, 30, 44, true], [80, 22, 95, 20, false]], "caption": "2 of 412 matches shown (illustrative)."}
+```
+
+```scene3d
+{"title": "Reconstruction", "up": "-y", "points": [{"label": "Sparse points", "src": "recon/points.ply"}], "cameras": [{"position": [0, 0, 0], "rotation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "label": "query"}], "caption": "COLMAP model, 1 of 120 cameras shown."}
+```
+
+```map
+{"title": "Query vs estimate", "image": {"src": "log-asset:run/ortho.jpg", "bounds": [[32.07, 34.77], [32.076, 34.779]]}, "layers": [{"type": "points", "label": "Ground truth", "coords": [[32.0731, 34.7741]]}, {"type": "line", "label": "Error", "coords": [[32.0731, 34.7741], [32.0736, 34.7752]], "dashed": true}]}
 ```
 
 ## 7. Waiting and background work (projecthub tools)

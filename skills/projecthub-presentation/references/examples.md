@@ -180,3 +180,27 @@ Quote watch #14 in the reply.
 - `sleep 600` inside the turn;
 - ending with `TASK_STATUS: DONE`, which cancels the watches;
 - claiming a watch id the tool never returned.
+
+---
+
+## 10. A localization result: matches, poses and ground position
+
+The question is "how did query 17 localize?". Start with the conclusion and the error. Then put each view of the
+same result in its own tab: matches, 3D, and map. All files come from the run folder.
+
+```tabs
+{"title": "Query 17", "tabs": [{"label": "Matches", "blocks": [{"type": "correspondences", "spec": {"left": {"src": "outputs/q17.jpg", "label": "Query"}, "right": {"src": "outputs/ref_0412.jpg", "label": "Reference tile"}, "matches": [[120, 88, 140, 92, true], [300, 210, 322, 205, true], [40, 400, 510, 30, false]], "caption": "RANSAC inliers green, outliers red; full set in outputs/q17_matches.json."}}]}, {"label": "3D", "blocks": [{"type": "scene3d", "spec": {"up": "-y", "points": [{"label": "Sparse model", "src": "recon/points.ply"}], "cameras": [{"position": [0.4, -1.2, 3.1], "look_at": [0, 0, 0], "label": "estimate", "colour": "#f3cf86"}, {"position": [0.3, -1.1, 3.0], "look_at": [0, 0, 0], "label": "ground truth", "colour": "#7ee2a8"}]}}]}, {"label": "Map", "blocks": [{"type": "map", "spec": {"image": {"src": "outputs/ortho.jpg", "bounds": [[32.07, 34.77], [32.076, 34.779]]}, "layers": [{"type": "points", "label": "Ground truth", "coords": [[32.0731, 34.7741]], "colour": "#7ee2a8"}, {"type": "points", "label": "Estimate", "coords": [[32.0733, 34.7745]], "colour": "#f3cf86"}]}}]}]}
+```
+
+**Bad:** three separate screenshots with no counts, or a map that loads internet tiles.
+
+---
+
+## 11. Explaining a parameter
+
+The question is "why does a larger RANSAC threshold accept more outliers?". Use a `demo` whose formula is the real
+one. Label it illustrative unless the curve comes from data.
+
+```demo
+{"title": "RANSAC iterations", "params": [{"id": "w", "label": "inlier ratio w", "min": 0.05, "max": 0.95, "step": 0.05, "value": 0.3}, {"id": "s", "label": "sample size s", "control": "select", "value": 4, "options": [{"value": 4, "label": "4 (homography)"}, {"value": 8, "label": "8 (fundamental)"}]}], "derived": {"N": "log(1-0.99)/log(1-w^s)"}, "tex": "N = \\frac{\\log(1-p)}{\\log(1-w^{s})} = {{N | 0}}", "text": "Iterations for $p=0.99$ confidence."}
+```

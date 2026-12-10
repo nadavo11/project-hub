@@ -24,8 +24,11 @@ table or bullet list alone is a wrong answer.**
 - *Method explanation* ("how does X work") → a mermaid flowchart (inputs → stages with data shapes →
   outputs, `:::intervene` on what we change) + the key equation in LaTeX + `log#N` for its report.
 - *Comparison of methods/runs* → a `table` with `better` per column; `compare` images for the same input.
-- *CV outputs, masks, heatmaps* → `images` / `compare` / `overlay` with real files; maps → `links` to
-  `project:<id>`.
+- *CV outputs, masks, heatmaps* → `images` / `compare` / `overlay` with real files; feature matches →
+  `correspondences`; camera poses / point clouds → `scene3d`; locations on a local orthophoto → `map` (offline);
+  a full app → `links` to `project:<id>`.
+- *Long or layered answers* → `tabs` (Result / Method / Data) and `details` for derivations; geometry → `figure`
+  (SVG); parameter intuition → `demo`; protocols/states/schedules → any Mermaid diagram type.
 - *Simple factual or general questions* (e.g. "what does git status do") → plain prose, no components, no headings.
 Never add a decorative visual or one that repeats the prose. A block is a fenced code block whose info string
 is the type and whose body is one strict JSON object. The common ones (no skill load needed):

@@ -75,7 +75,8 @@ flowchart LR
   same tools through the shell (`python3 hub_mcp.py call <tool> '<json>'`). The ACP host gives each thread's process
   the hub environment and a turn-scoped token.
 - **Rich responses.** Agents write fenced JSON blocks (`chart`, `metrics`, `table`, `images`, `compare`, `overlay`,
-  `sources`, `links`, `artifact`, `callout`) and ```` ```mermaid ````.
+  `sources`, `links`, `artifact`, `callout`, `tabs`, `details`, `figure`, `demo`, `correspondences`, `scene3d`, `map`)
+  and ```` ```mermaid ```` (all diagram types). The same renderer serves Chat, Notes, Issues and Log reports.
   - `static/rich-schema.json` is the single schema for browser and Python validation. Malformed blocks show an error
     card with the raw spec.
   - Files are served only from project folders, log assets and `HUB_RICH_ROOTS`, with realpath containment, no
@@ -145,7 +146,9 @@ Bugs found by independent review and the live run, each fixed with a test:
   - Work Copilot continues after a turn ends shows up on the next turn.
 - **Other backends.** Claude, Codex and Antigravity threads keep the previous per-turn transport: no live approvals,
   palette or config.
-- **Deferred components.** Maps and 3D. Mermaid supports flowcharts only; other diagram types show their source.
+- **Offline visuals.** `map` never fetches tiles (local images and vector layers only). Non-flowchart Mermaid loads the
+  vendored library (`static/vendor/mermaid`, ≈5.7 MB) on first use; `scene3d` loads vendored three.js
+  (`static/vendor/three`) and keeps at most 6 live WebGL contexts.
 - **Theme.** The app is dark-only.
 
 ## Rollback
