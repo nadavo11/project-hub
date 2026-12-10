@@ -18,6 +18,37 @@
     "mermaid": "Mermaid flowchart/graph (LR, RL, TB, TD, BT) with node shapes, labelled/dotted/thick edges, '&' fan-out and :::intervene markers. Other Mermaid diagram types show their source with a note."
   },
   "definitions": {
+    "block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "component": {"kind": "type", "spec": "spec", "source": "source"},
+      "description": "A nested component: {\"type\": \"chart\", \"spec\": {...}} with the same spec as the fence body, or {\"type\": \"mermaid\", \"source\": \"flowchart LR ...\"}.",
+      "properties": {
+        "type": {"type": "string", "enum": ["chart", "table", "metrics", "images", "compare", "overlay", "sources", "links", "artifact", "callout", "figure", "demo", "correspondences", "mermaid"]},
+        "spec": {"type": "object"},
+        "source": {"type": "string", "minLength": 1, "maxLength": 20000}
+      }
+    },
+    "section_text": {"type": "string", "minLength": 1, "maxLength": 60000, "markdown": true, "description": "Markdown; may contain component fences."},
+    "blocks": {"type": "array", "minItems": 1, "maxItems": 12, "items": {"$ref": "#/definitions/block"}},
+    "point": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+    "colour": {"type": "string", "pattern": "^#[0-9a-fA-F]{3,8}$", "patternHint": "a hex colour such as #7fdfd2"},
+    "boxes": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["box"],
+        "properties": {
+          "box": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number"}, "description": "[x, y, width, height]"},
+          "label": {"type": "string", "maxLength": 60},
+          "colour": {"$ref": "#/definitions/colour"}
+        }
+      }
+    },
+    "expr": {"type": "string", "minLength": 1, "maxLength": 500, "description": "Arithmetic expression over parameter ids, derived names and x: + - * / ^ %, comparisons, a ? b : c, pi, e and sin cos tan asin acos atan atan2 sinh cosh tanh exp log log2 log10 sqrt cbrt abs sign min max floor ceil round pow hypot clamp."},
     "text": {"type": "string", "maxLength": 200},
     "caption": {"type": "string", "maxLength": 2000},
     "src": {"type": "string", "minLength": 1, "maxLength": 4000},
@@ -48,14 +79,19 @@
       "additionalProperties": false,
       "required": [],
       "exactlyOne": [["data", "source", "matrix"]],
+      "together": [["band_lower", "band_upper"]],
       "onlyWith": {
         "matrix": {"chart_type": ["heatmap"]},
         "z": {"chart_type": ["heatmap"]},
         "bins": {"chart_type": ["histogram"]},
         "stacked": {"chart_type": ["bar", "area"]},
-        "horizontal": {"chart_type": ["bar"]}
+        "horizontal": {"chart_type": ["bar"]},
+        "pareto": {"chart_type": ["scatter"]},
+        "point_labels": {"chart_type": ["scatter"]},
+        "band_lower": {"chart_type": ["line", "scatter", "area"]},
+        "band_upper": {"chart_type": ["line", "scatter", "area"]}
       },
-      "columnRefs": {"records": "data", "fields": ["x", "y", "z", "group_by", "error_y"]},
+      "columnRefs": {"records": "data", "fields": ["x", "y", "z", "group_by", "error_y", "band_lower", "band_upper", "point_labels"]},
       "properties": {
         "chart_type": {"type": "string", "enum": ["line", "bar", "scatter", "area", "histogram", "heatmap"], "default": "line"},
         "title": {"$ref": "#/definitions/text"},
@@ -78,6 +114,21 @@
         "z": {"type": "string", "maxLength": 200, "description": "Heatmap value column (records form)."},
         "group_by": {"type": "string", "maxLength": 200, "description": "Split one y column into a series per distinct value of this column."},
         "error_y": {"type": ["string", "array"], "maxLength": 200, "maxItems": 12, "items": {"type": "string", "maxLength": 200}, "description": "Column(s) with symmetric error bars, aligned with y."},
+        "band_lower": {"type": ["string", "array"], "maxLength": 200, "maxItems": 12, "items": {"type": "string", "maxLength": 200}, "description": "Column(s) with the lower edge of a shaded confidence band, aligned with y. Give band_upper too."},
+        "band_upper": {"type": ["string", "array"], "maxLength": 200, "maxItems": 12, "items": {"type": "string", "maxLength": 200}, "description": "Column(s) with the upper edge of the band, aligned with y."},
+        "pareto": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["x", "y"],
+          "description": "Scatter only: highlight the Pareto front over all points, e.g. {\"x\": \"lower\", \"y\": \"higher\"} for speed vs accuracy.",
+          "properties": {
+            "x": {"type": "string", "enum": ["lower", "higher"]},
+            "y": {"type": "string", "enum": ["lower", "higher"]},
+            "label": {"type": "string", "maxLength": 80, "default": "Pareto front"}
+          }
+        },
+        "point_labels": {"type": "string", "maxLength": 200, "description": "Scatter only: column whose values label each point (e.g. model names)."},
+        "illustrative": {"type": "boolean", "default": false, "description": "Marks synthetic/explanatory data with an Illustrative badge; never use it for measured results."},
         "x_label": {"type": "string", "maxLength": 100},
         "y_label": {"type": "string", "maxLength": 100},
         "x_unit": {"type": "string", "maxLength": 30},
@@ -365,6 +416,191 @@
         "text": {"type": "string", "minLength": 1, "maxLength": 4000}
       },
       "example": {"tone": "warning", "title": "Subset numbers", "text": "Not comparable to published full-benchmark results."}
+    },
+    "tabs": {
+      "description": "Tabbed views of related content (e.g. Result / Method / Data). Each tab has markdown text (which may contain fences) and/or nested component blocks.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tabs"],
+      "properties": {
+        "title": {"$ref": "#/definitions/text"},
+        "caption": {"$ref": "#/definitions/caption"},
+        "selected": {"type": "integer", "minimum": 0, "maximum": 7, "default": 0},
+        "tabs": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label"],
+            "atLeastOne": [["text", "blocks"]],
+            "properties": {
+              "label": {"type": "string", "minLength": 1, "maxLength": 40},
+              "text": {"$ref": "#/definitions/section_text"},
+              "blocks": {"$ref": "#/definitions/blocks"}
+            }
+          }
+        }
+      },
+      "example": {"tabs": [
+        {"label": "Result", "blocks": [{"type": "metrics", "spec": {"items": [{"label": "AUC@10", "value": 0.931, "href": "log#1"}]}}]},
+        {"label": "Method", "text": "Matches are filtered by a robust fit; see log#1."}
+      ]}
+    },
+    "details": {
+      "description": "Collapsible section for supporting detail (derivations, raw tables, extra figures), closed by default.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["summary"],
+      "atLeastOne": [["text", "blocks"]],
+      "properties": {
+        "summary": {"type": "string", "minLength": 1, "maxLength": 200},
+        "open": {"type": "boolean", "default": false},
+        "text": {"$ref": "#/definitions/section_text"},
+        "blocks": {"$ref": "#/definitions/blocks"}
+      },
+      "example": {"summary": "Derivation", "text": "$$\\mathrm{AUC}@\\tau = \\frac{1}{\\tau}\\int_0^\\tau \\mathrm{acc}(t)\\,dt$$"}
+    },
+    "figure": {
+      "description": "Precise vector figure written as inline SVG (geometry, coordinate frames, architectures, annotated schematics). Rendered as an image: scripts, event handlers and external resources never run or load. Use explicit colours (no CSS variables); text uses the system font.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["svg"],
+      "properties": {
+        "title": {"$ref": "#/definitions/text"},
+        "caption": {"$ref": "#/definitions/caption"},
+        "svg": {"type": "string", "minLength": 10, "maxLength": 150000, "pattern": "^\\s*(<\\?xml[^>]*>\\s*)?<svg[\\s>]", "patternHint": "an <svg ...>...</svg> document"},
+        "alt": {"type": "string", "maxLength": 300, "description": "Text alternative; defaults to the title or caption."},
+        "background": {"type": "string", "enum": ["none", "paper", "dark"], "default": "none", "description": "paper: white card for black-on-white drawings."},
+        "max_height": {"type": "integer", "minimum": 80, "maximum": 1600},
+        "illustrative": {"type": "boolean", "default": false}
+      },
+      "example": {"title": "Pinhole projection", "illustrative": true, "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 80'><line x1='10' y1='40' x2='190' y2='40' stroke='#8fb3ff'/><circle cx='100' cy='40' r='4' fill='#f3cf86'/></svg>"}
+    },
+    "demo": {
+      "description": "Interactive explainer without code: sliders/selectors/toggles drive an SVG template, a LaTeX formula, markdown text and/or a function plot. Templates substitute {{expr}} or {{expr | digits}}; expressions are safe arithmetic (no JavaScript).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["params"],
+      "atLeastOne": [["svg", "tex", "text", "plot"]],
+      "properties": {
+        "title": {"$ref": "#/definitions/text"},
+        "caption": {"$ref": "#/definitions/caption"},
+        "illustrative": {"type": "boolean", "default": true},
+        "params": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id"],
+            "properties": {
+              "id": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,31}$", "patternHint": "an identifier such as sigma or n_iter"},
+              "label": {"type": "string", "maxLength": 80},
+              "control": {"type": "string", "enum": ["range", "select", "toggle"], "default": "range"},
+              "min": {"type": "number"},
+              "max": {"type": "number"},
+              "step": {"type": "number", "minimum": 0},
+              "value": {"type": ["number", "boolean"], "description": "Initial value; toggles use true/false (1/0 in expressions)."},
+              "unit": {"type": "string", "maxLength": 20},
+              "options": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 20,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["value"],
+                  "properties": {"value": {"type": "number"}, "label": {"type": "string", "maxLength": 80}}
+                }
+              }
+            }
+          }
+        },
+        "derived": {"type": "object", "maxProperties": 16, "additionalProperties": {"$ref": "#/definitions/expr"}, "description": "Named expressions evaluated in order after the params, e.g. {\"area\": \"pi * r^2\"}."},
+        "svg": {"type": "string", "minLength": 10, "maxLength": 100000, "pattern": "^\\s*<svg[\\s>]", "patternHint": "an <svg ...>...</svg> template"},
+        "tex": {"type": "string", "minLength": 1, "maxLength": 4000, "description": "Display LaTeX template."},
+        "text": {"type": "string", "minLength": 1, "maxLength": 4000, "description": "Markdown template."},
+        "plot": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["x_range", "series"],
+          "properties": {
+            "x_range": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/definitions/expr"}},
+            "y_range": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+            "samples": {"type": "integer", "minimum": 10, "maximum": 1000, "default": 200},
+            "series": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 6,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["y"],
+                "properties": {"y": {"$ref": "#/definitions/expr"}, "label": {"type": "string", "maxLength": 60}, "colour": {"$ref": "#/definitions/colour"}}
+              }
+            },
+            "points": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["x", "y"],
+                "properties": {"x": {"$ref": "#/definitions/expr"}, "y": {"$ref": "#/definitions/expr"}, "label": {"type": "string", "maxLength": 60}}
+              }
+            },
+            "x_label": {"type": "string", "maxLength": 60},
+            "y_label": {"type": "string", "maxLength": 60},
+            "height": {"type": "integer", "minimum": 140, "maximum": 600, "default": 240}
+          }
+        }
+      },
+      "example": {
+        "title": "Gaussian width",
+        "params": [{"id": "sigma", "label": "σ", "min": 0.2, "max": 3, "step": 0.1, "value": 1}],
+        "tex": "g(x) = \\frac{1}{ {{sigma | 2}} \\sqrt{2\\pi}} e^{-x^2 / (2 \\cdot {{sigma^2 | 2}})}",
+        "plot": {"x_range": ["-5", "5"], "series": [{"y": "exp(-x^2 / (2*sigma^2)) / (sigma*sqrt(2*pi))", "label": "g(x)"}]}
+      }
+    },
+    "correspondences": {
+      "description": "Two images with point matches drawn between them (inliers green, outliers red), plus optional keypoints and boxes. Coordinates are pixels of the original images (or 0-1 with coords: normalized). Readers toggle inliers/outliers/keypoints and hover a match for its coordinates.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["left", "right"],
+      "properties": {
+        "title": {"$ref": "#/definitions/text"},
+        "caption": {"$ref": "#/definitions/caption"},
+        "left": {"$ref": "#/definitions/image"},
+        "right": {"$ref": "#/definitions/image"},
+        "layout": {"type": "string", "enum": ["horizontal", "vertical"], "default": "horizontal"},
+        "coords": {"type": "string", "enum": ["pixels", "normalized"], "default": "pixels"},
+        "matches": {"type": "array", "maxItems": 5000, "description": "[x1, y1, x2, y2] or [x1, y1, x2, y2, inlier] with inlier true/false or 1/0.", "items": {"type": "array", "minItems": 4, "maxItems": 5, "items": {"type": ["number", "boolean"]}}},
+        "max_lines": {"type": "integer", "minimum": 1, "maximum": 5000, "default": 400, "description": "Lines drawn at most (evenly subsampled); counts always use every match."},
+        "keypoints": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "left": {"type": "array", "maxItems": 5000, "items": {"$ref": "#/definitions/point"}},
+            "right": {"type": "array", "maxItems": 5000, "items": {"$ref": "#/definitions/point"}}
+          }
+        },
+        "boxes": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "left": {"$ref": "#/definitions/boxes"},
+            "right": {"$ref": "#/definitions/boxes"}
+          }
+        }
+      },
+      "example": {
+        "left": {"src": "outputs/a.jpg", "label": "Query"},
+        "right": {"src": "outputs/b.jpg", "label": "Reference"},
+        "matches": [[12, 40, 30, 44, true], [80, 22, 95, 20, false]]
+      }
     }
   }
 }

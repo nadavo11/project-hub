@@ -55,9 +55,10 @@ def _join(path, key):
 
 
 class _Validator:
-    def __init__(self, schema):
+    def __init__(self, schema, depth=0):
         self.schema = schema
         self.errors = []
+        self.depth = depth
 
     def err(self, path, message):
         self.errors.append(f"{path}: {message}" if path else message)
@@ -105,6 +106,8 @@ class _Validator:
                 self.err(path, f"must be at most {node['maxLength']} characters (got {len(value)})")
             if "pattern" in node and not re.search(node["pattern"], value, re.ASCII):
                 self.err(path, "must look like " + node.get("patternHint", node["pattern"]))
+            if node.get("markdown"):
+                self.check_markdown(value, path)
         elif kind == "number":
             if "minimum" in node and value < node["minimum"]:
                 self.err(path, f"must be >= {node['minimum']}")
@@ -147,6 +150,15 @@ class _Validator:
                 self.err(path, "provide one of: " + ", ".join(group))
             elif len(present) > 1:
                 self.err(path, f"provide only one of: {', '.join(group)} (got {', '.join(present)})")
+        for group in node.get("atLeastOne", []):
+            if not any(k in value for k in group):
+                self.err(path, "provide at least one of: " + ", ".join(group))
+        for group in node.get("together", []):
+            present = [k for k in group if k in value]
+            if present and len(present) < len(group):
+                self.err(path, f"provide {' and '.join(group)} together (missing {', '.join(k for k in group if k not in value)})")
+        if "component" in node:
+            self.check_component(value, node["component"], path)
         for group in node.get("atMostOne", []):
             present = [k for k in group if k in value]
             if len(present) > 1:
@@ -182,11 +194,51 @@ class _Validator:
                     self.err(_join(path, arity["columns"]), "required when rows are arrays")
 
 
+    def check_component(self, value, names, path):
+        """A nested block: {type, spec} validated as that component, or {type: "mermaid", source}."""
+        kind, spec, source = value.get(names["kind"]), names["spec"], names["source"]
+        if not isinstance(kind, str):
+            return
+        if kind == "mermaid":
+            if source not in value:
+                self.err(path, f'missing required field "{source}" (mermaid blocks take the diagram text)')
+            if spec in value:
+                self.err(path, f'"{spec}" is not used by mermaid blocks; give "{source}"')
+            return
+        if source in value:
+            self.err(path, f'"{source}" is only used by mermaid blocks; give "{spec}"')
+        if spec not in value:
+            self.err(path, f'missing required field "{spec}"')
+        elif isinstance(value[spec], dict) and kind in self.schema["components"]:
+            self.nested(value[spec], self.schema["components"][kind], _join(path, spec))
+
+    def check_markdown(self, text, path):
+        """Validate component fences inside a markdown string (tabs/details text)."""
+        if self.depth >= MAX_DEPTH:
+            return
+        for index, (_, info, body, closed) in enumerate(f for f in fences(text) if f[1] in self.schema["components"]):
+            if not closed:
+                self.err(path, f"block {index + 1} ({info}): fence is not closed")
+            for message in validate_spec(info, body, self.depth + 1):
+                self.err(path, f"block {index + 1} ({info}): {message}")
+
+    def nested(self, value, node, path):
+        if self.depth >= MAX_DEPTH:
+            self.err(path, "components are nested too deeply")
+            return
+        inner = _Validator(self.schema, self.depth + 1)
+        inner.check(value, node, path)
+        self.errors.extend(inner.errors)
+
+
+MAX_DEPTH = 3
+
+
 def _reject_constant(name):
     raise ValueError(f"{name} is not valid JSON")
 
 
-def validate_spec(kind, spec):
+def validate_spec(kind, spec, depth=0):
     """Validate one component. spec is the fence body (str) or an already-parsed object; returns a list of errors."""
     schema = load_schema()
     if kind not in schema["components"]:
@@ -206,7 +258,7 @@ def validate_spec(kind, spec):
             return [f"invalid JSON: {error}"]
     if isinstance(spec, float) and not math.isfinite(spec):
         return ["invalid JSON: non-finite number"]
-    validator = _Validator(schema)
+    validator = _Validator(schema, depth)
     if not isinstance(spec, dict):
         validator.err("", f"expected a JSON object, got {_type_name(spec)}")
     else:
