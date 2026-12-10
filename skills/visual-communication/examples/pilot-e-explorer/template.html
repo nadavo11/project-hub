@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HSA geolocation explorer · test split</title>
+<style>
+:root{--bg:{{bg}};--panel:{{panel}};--edge:{{panel_edge}};--ink:{{ink}};--muted:{{muted}};--faint:{{faint}};--rule:{{rule}};
+--truth:{{truth}};--int:{{intervene}};--err:{{error}};--ok:{{output}}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 Inter,system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+header{padding:12px 18px 6px;display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+h1{font-size:17px;margin:0;font-weight:600}.sub{color:var(--muted);font-size:13px}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:1px 8px;border-radius:999px;border:1px solid var(--int);color:var(--int);white-space:nowrap}
+.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:0 18px 10px}
+.seg{display:inline-flex;border:1px solid var(--edge);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:var(--panel);color:var(--ink);font:inherit;padding:5px 11px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+select{font:inherit;padding:4px 6px;border:1px solid var(--edge);border-radius:8px;background:var(--panel);color:var(--ink)}
+main{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(320px,1fr);gap:14px;padding:0 18px 16px;align-items:start}
+.card{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:10px}
+.card h2{font-size:12.5px;margin:0 0 8px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+#map{width:100%;display:block;border-radius:6px;cursor:crosshair}
+.col{display:flex;flex-direction:column;gap:12px}
+.row{display:flex;gap:12px}.q{flex:1 1 0;min-width:0}.q img,.q canvas{width:100%;border-radius:6px;display:block;border:1px solid var(--edge)}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+td,th{padding:5px 6px;border-bottom:1px solid var(--rule);text-align:left}th{color:var(--muted);font-weight:500;font-size:12px}
+td.n,th.n{text-align:right}tr.sel{background:color-mix(in srgb,var(--int) 10%,transparent)}tbody tr{cursor:pointer}
+.of{color:var(--faint);font-size:12px}
+.info{cursor:help;border-bottom:1px dotted var(--muted)}
+.dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px;vertical-align:-1px;border:1.5px solid #fff;box-shadow:0 0 0 1px #111}
+.ok{color:var(--ok);font-weight:600}.no{color:var(--err);font-weight:600}
+.agg{display:grid;grid-template-columns:auto 1fr auto;gap:4px 8px;align-items:center;font-size:13px}
+.agg .b{height:9px;border-radius:4px;background:var(--rule);position:relative}.agg .b i{position:absolute;inset:0 auto 0 0;border-radius:4px}
+.note{color:var(--muted);font-size:12px;margin-top:6px}kbd{border:1px solid var(--edge);border-radius:4px;padding:0 4px;font:12px inherit}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--muted);font-size:12px;margin-top:8px;align-items:center}
+.sw{display:inline-block;vertical-align:-2px;margin-right:5px}
+.about .cols{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 18px}@media (max-width:860px){.about .cols{grid-template-columns:1fr}}
+.about p{margin:0;font-size:12.5px;color:var(--muted)}.about b{color:var(--ink);font-weight:600}
+code{font:12px 'JetBrains Mono',monospace;background:var(--bg);border:1px solid var(--edge);border-radius:4px;padding:0 3px}
+@media (max-width:860px){main{grid-template-columns:1fr}}
+</style></head><body>
+<header><h1>Where was this photo taken? · HSA test split</h1>
+<span class="tag" title="Shows the canonical runs of log#21 (rev 18). Other B3 runs in per_episode.json are not shown.">run: b3 as in log#21</span>
+<span class="sub">16 episodes × 2 query years · truth hidden from methods · success = top-1 within 25 m · data: per_episode.json</span></header>
+<div class="bar">
+ <label>Episode <select id="ep"></select></label>
+ <span class="seg" id="year"><button data-y="2011">2011 photo</button><button data-y="2025">2025 photo</button></span>
+ <span class="seg" id="show"><button data-s="one">selected method</button><button data-s="all">all methods</button></span>
+ <span class="sub"><kbd>←</kbd><kbd>→</kbd> episode · <kbd>Y</kbd> year · <kbd>A</kbd> all/one · click a row to select a method</span>
+</div>
+<main>
+ <section class="card"><h2>2025 orthophoto (2048 px, 0.2 m/px; shown at ½)</h2><canvas id="map" width="1024" height="1024" aria-label="orthophoto with truth and method guesses"></canvas>
+  <div class="legend">
+   <span><svg class="sw" width="18" height="14"><circle cx="9" cy="7" r="5.5" fill="var(--truth)" stroke="#fff" stroke-width="2"/></svg>truth (25 m circle)</span>
+   <span><svg class="sw" width="18" height="14"><circle cx="9" cy="7" r="6" fill="var(--int)" stroke="#fff" stroke-width="2"/></svg>method top-1 guess · label = method, error</span>
+   <span><svg class="sw" width="12" height="12"><circle cx="6" cy="6" r="3" fill="#c9cfdc"/></svg>other test episodes</span>
+  </div></section>
+ <section class="col">
+  <div class="card"><h2>Query and zoom</h2><div class="row"><div class="q"><img id="qimg" alt="query photo"><div class="note" id="qcap"></div></div>
+   <div class="q"><canvas id="zoom" width="300" height="300"></canvas><div class="note">orthophoto zoom around truth (±60 m)</div></div></div></div>
+  <div class="card"><h2>Top-1 per method · this episode</h2><table><thead><tr><th>Method</th><th class="n">error (m)</th>
+   <th class="n"><span class="info" id="rankhdr" tabindex="0">truth rank ⓘ</span></th><th>≤25 m</th></tr></thead><tbody id="tb"></tbody></table></div>
+  <div class="card"><h2>All 16 episodes, this year · success@25 m</h2><div class="agg" id="agg"></div></div>
+ </section>
+  <div class="card about" style="grid-column:1/-1"><h2>About this view</h2><div class="cols">
+   <p><b>Run.</b> Canonical runs of <code>log#21</code> (rev 18): <code>b3</code>, <code>m1</code>, <code>b1</code>, <code>b0_dino</code>, <code>b2_semantic__…hsa-v003</code>. Other B3 runs in the same file are not shown; on 2011 they score <span id="otherb3"></span> (canonical b3: <span id="b3k"></span>/16).</p>
+   <p><b>Report.</b> Project Hub → Research Log → <code>log#21</code> “HSA Phase II: crop-localization game”, results and 2011 sections.</p>
+   <p><b>Truth rank</b> (<code>describe_atlas/hsa/game/metrics.py</code>): rank of the best hypothesis within 10 m of the truth. B0 and B2 score every cell of a 104 × 104 grid (10,816 cells, 3.2 m stride): rank = 1 + cells scored higher. B1, B3 and M1 return a short ranked list: rank = position of the first candidate within 10 m; “none” = no candidate within 10 m.</p>
+  </div></div>
+</main>
+<script>
+const C={{DATA}};const ortho=new Image();ortho.src="{{ORTHO}}";
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let st={ep:0,year:2011,m:"b3",show:"one"};
+const $=id=>document.getElementById(id),S=1024/C.size,R=C.radius_m/C.mpp;
+$("otherb3").textContent=C.run.other_b3.join(", ");$("b3k").textContent=C.run.b3_2011;
+const RANK_TIP="Truth rank: rank of the best hypothesis within 10 m of the truth among all hypotheses the method scored. Grid methods (B0, B2): out of 10,816 cells. List methods (B1, B3, M1): position in a list of N candidates; 'none' = no candidate within 10 m. Lower is better; 1 = best hypothesis is at the truth.";
+$("rankhdr").title=RANK_TIP;
+C.episodes.forEach((e,i)=>$("ep").add(new Option(`${e.id} (${e.quadrant})`,i)));
+function seg(id,key,attr){document.querySelectorAll(`#${id} button`).forEach(b=>{b.onclick=()=>{st[key]=isNaN(+b.dataset[attr])?b.dataset[attr]:+b.dataset[attr];draw()}})}
+seg("year","year","y");seg("show","show","s");$("ep").onchange=e=>{st.ep=+e.target.value;draw()};
+document.addEventListener("keydown",e=>{if(e.target.tagName==="SELECT")return;const k=e.key.toLowerCase();
+ if(e.key==="ArrowRight")st.ep=(st.ep+1)%C.episodes.length;else if(e.key==="ArrowLeft")st.ep=(st.ep+C.episodes.length-1)%C.episodes.length;
+ else if(k==="y")st.year=st.year===2011?2025:2011;else if(k==="a")st.show=st.show==="all"?"one":"all";else return;draw()});
+function dotm(g,x,y,col,r){g.beginPath();g.arc(x,y,r+2.5,0,7);g.fillStyle="rgba(0,0,0,.85)";g.fill();g.beginPath();g.arc(x,y,r,0,7);g.fillStyle=col;g.fill();g.lineWidth=2.2;g.strokeStyle="#fff";g.stroke()}
+function truth(g,x,y,rc,rd){g.beginPath();g.arc(x,y,rc,0,7);g.lineWidth=5;g.strokeStyle="rgba(255,255,255,.9)";g.stroke();g.lineWidth=2.5;g.strokeStyle=css("--truth");g.stroke();
+ g.beginPath();g.arc(x,y,rd+2.5,0,7);g.fillStyle="#fff";g.fill();g.beginPath();g.arc(x,y,rd,0,7);g.fillStyle=css("--truth");g.fill()}
+const hit=(a,b)=>a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;
+// greedy label placement: try 8 directions at two distances, avoid labels, markers, truth and canvas edge
+function placeLabels(g,items,obst,W,font){g.font=font;const placed=[];
+ items.forEach(it=>{const w=g.measureText(it.text).width+10,h=28;let best=null,bs=1e9;
+  for(const d of [it.r+7,it.r+26,it.r+48])for(const [ux,uy] of [[1,0],[-1,0],[0,-1],[0,1],[.75,-.75],[-.75,-.75],[.75,.75],[-.75,.75]]){
+   const cx=it.x+ux*d,cy=it.y+uy*d,box={x:ux>0.1?cx:ux<-0.1?cx-w:cx-w/2,y:uy>0.1?cy:uy<-0.1?cy-h:cy-h/2,w,h};
+   let s=d*0.02;if(box.x<2||box.y<2||box.x+w>W-2||box.y+h>W-2)s+=50;
+   placed.concat(obst).forEach(o=>{if(hit(box,o))s+=o.weight||10});if(s<bs){bs=s;best=box}if(s<1)break}
+  placed.push({...best,weight:10,it})});
+ placed.forEach(p=>{const it=p.it,lx=Math.max(p.x,Math.min(it.x,p.x+p.w)),ly=Math.max(p.y,Math.min(it.y,p.y+p.h));
+  if(Math.hypot(lx-it.x,ly-it.y)>it.r+12){g.strokeStyle="rgba(255,255,255,.9)";g.lineWidth=1.5;g.beginPath();g.moveTo(it.x,it.y);g.lineTo(lx,ly);g.stroke()}
+  g.fillStyle="rgba(15,20,30,.82)";g.beginPath();g.roundRect(p.x,p.y,p.w,p.h,4);g.fill();g.fillStyle=it.col;g.fillRect(p.x,p.y+3,3,p.h-6);
+  g.fillStyle="#fff";g.textBaseline="middle";g.fillText(it.text,p.x+7,p.y+p.h/2+1)})}
+function draw(){
+ const e=C.episodes[st.ep],res=e.res[st.year];$("ep").value=st.ep;
+ document.querySelectorAll("#year button").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.y===st.year));
+ document.querySelectorAll("#show button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.s===st.show));
+ const g=$("map").getContext("2d");g.drawImage(ortho,0,0,1024,1024);g.fillStyle="rgba(15,20,30,.3)";g.fillRect(0,0,1024,1024);
+ C.episodes.forEach(o=>{if(o===e)return;g.beginPath();g.arc(o.centre[0]*S,o.centre[1]*S,4.5,0,7);g.fillStyle="rgba(201,207,220,.85)";g.fill()});
+ const [cx,cy]=e.centre,tx=cx*S,ty=cy*S,all=st.show==="all";
+ const ms=all?C.methods:C.methods.filter(m=>m.key===st.m),r0=all?12:14;
+ // selected method last so it sits on top
+ const order=ms.slice().sort((a,b)=>(a.key===st.m)-(b.key===st.m));
+ order.forEach(m=>{const r=res[m.key];g.setLineDash([6,5]);g.lineWidth=4;g.strokeStyle="rgba(0,0,0,.55)";g.beginPath();g.moveTo(tx,ty);g.lineTo(r.x*S,r.y*S);g.stroke();
+  g.lineWidth=2.5;g.strokeStyle=m.color==="#262d3d"?"#c9cfdc":m.color;g.stroke();g.setLineDash([])});
+ order.forEach(m=>{const r=res[m.key];dotm(g,r.x*S,r.y*S,m.color,m.key===st.m?r0+2:r0)});
+ truth(g,tx,ty,R*S,8);
+ const obst=[{x:tx-13,y:ty-13,w:26,h:26,weight:30}].concat(order.map(m=>({x:res[m.key].x*S-r0,y:res[m.key].y*S-r0,w:2*r0,h:2*r0,weight:8})));
+ placeLabels(g,order.slice().reverse().map(m=>({x:res[m.key].x*S,y:res[m.key].y*S,r:r0,col:m.color==="#262d3d"?"#c9cfdc":m.color,text:`${m.short} · ${res[m.key].err<10?res[m.key].err.toFixed(1):Math.round(res[m.key].err)} m`})),obst,1024,"600 21px Inter,system-ui,sans-serif");
+ const z=$("zoom").getContext("2d"),half=60/C.mpp,k=300/(2*half);z.drawImage(ortho,(cx-half)*S,(cy-half)*S,2*half*S,2*half*S,0,0,300,300);
+ order.forEach(m=>{const r=res[m.key],x=150+(r.x-cx)*k,y=150+(r.y-cy)*k;if(x>-10&&x<310&&y>-10&&y<310)dotm(z,x,y,m.color,6)});
+ truth(z,150,150,R*k,4.5);
+ $("qimg").src=e.queries[st.year];$("qcap").textContent=`${st.year} photo · 400×400 px crop (80 m) · north-up`;
+ const fmt=n=>n.toLocaleString("en-US");
+ $("tb").innerHTML=C.methods.map(m=>{const r=res[m.key],none=r.kind==="list"&&r.rank>r.n;
+  const rk=none?`none<span class="of"> of ${r.n}</span>`:`${fmt(r.rank)}<span class="of"> / ${fmt(r.n)}</span>`;
+  const tip=r.kind==="grid"?`${fmt(r.rank-1)} of ${fmt(r.n)} grid cells scored higher than the best cell within 10 m of truth`:none?`none of the ${r.n} candidates is within 10 m of truth`:`candidate #${r.rank} of ${r.n} is the first within 10 m of truth`;
+  return `<tr data-k="${m.key}" class="${m.key===st.m?"sel":""}"><td><span class="dot" style="background:${m.color}"></span><b>${m.short}</b> ${m.name}</td><td class="n">${r.err.toFixed(1)}</td><td class="n" title="${tip}">${rk}</td><td class="${r.ok?"ok":"no"}">${r.ok?"✓":"✗"}</td></tr>`}).join("");
+ document.querySelectorAll("#tb tr").forEach(t=>t.onclick=()=>{st.m=t.dataset.k;st.show="one";draw()});
+ $("agg").innerHTML=C.methods.map(m=>{const n=C.episodes.filter(o=>o.res[st.year][m.key].ok).length;return `<span><span class="dot" style="background:${m.color}"></span>${m.short}</span><span class="b"><i style="width:${n/16*100}%;background:${m.color}"></i></span><span>${n}/16</span>`}).join("");
+}
+ortho.onload=draw;
+</script></body></html>

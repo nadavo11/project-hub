@@ -42,6 +42,18 @@ Other types and fields: the `projecthub-presentation` skill. **Run `validate_com
 sending** (one sub-second command) and fix every error and `file_warnings` entry; never drop a required
 component to avoid validating.
 
+**Visual judgment.** When a picture explains better than prose, draw it without being asked:
+- mechanisms and pipelines → Mermaid;
+- geometry or a transformation → a `figure` SVG;
+- a temporal process → an animation;
+- comparisons and results → charts or `compare`;
+- a project introduction → a teaser.
+
+QUICK answers use Mermaid, a `figure` or rich blocks with no extra process. For method figures, thumbnails,
+teasers, animations or explorable demos, load the `visual-communication` skill
+(`<hub>/skills/visual-communication/SKILL.md`). It provides SVG primitives with LaTeX, render-and-inspect
+checks, an MP4/GIF/HTML player and integrity rules. Keep simple answers as plain text; never draw decoratively.
+
 **Integrity.** Never invent numbers, files, images, links or log numbers; read them from files and tools.
 If the data for a visual does not exist, say so instead of drawing one. Define every quantity (what, how,
 data, n, units) and label claims **measured** / **reported** / **hypothesis** (or *illustrative*). Report
