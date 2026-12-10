@@ -1023,6 +1023,10 @@ class HTTPTests(unittest.TestCase):
         connection.close()
         self.assertEqual(response.status, 200)
         self.assertIn("sandbox", response.getheader("Content-Security-Policy"))
+        (assets / "cloud.ply").write_bytes(b"ply\nformat ascii 1.0\nend_header\n")  # scene3d point clouds
+        (assets / "notes.txt").write_text("x")
+        self.assertEqual(self.request("/log-assets/cloud.ply")[0], 200)
+        self.assertEqual(self.request("/log-assets/notes.txt")[0], 404)
         for path in ("/log-assets/..%2Fws.json", "/log-assets/../ws.json", "/log-assets/%2Fetc%2Fpasswd"):
             self.assertEqual(self.request(path)[0], 404, path)
 
@@ -1219,6 +1223,10 @@ class AgentRuntimeHTTPTests(unittest.TestCase):
         (self.project / "sub").mkdir()
         status, body, headers = self.call("GET", self.url("/file?path=data.csv"), raw=True)
         self.assertEqual((status, body, headers["Content-Type"]), (200, b"a,b\n1,2\n", "text/csv; charset=utf-8"))
+        self.assertIn("sandbox", headers["Content-Security-Policy"])
+        (self.project / "cloud.ply").write_bytes(b"ply\n")
+        status, _, headers = self.call("GET", self.url("/file?path=cloud.ply"), raw=True)
+        self.assertEqual((status, headers["Content-Type"]), (200, "application/octet-stream"))
         self.assertIn("sandbox", headers["Content-Security-Policy"])
         absolute = str(self.project / "page.html").replace("/", "%2F")
         status, _, headers = self.call("GET", self.url(f"/file?path={absolute}"), raw=True)

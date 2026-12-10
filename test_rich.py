@@ -5,6 +5,7 @@ HUB_TEST_CHROME overrides the browser; HUB_RICH_SHOTS=<dir> saves 1440x900 galle
 """
 
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -205,6 +206,9 @@ PINHOLE_SVG = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 420 160' fo
                "<circle cx='160' cy='64' r='4' fill='#ff9e8a'/><text x='168' y='68' fill='#ff9e8a'>x = f X / Z</text>"
                "<script>document.title='pwned'</script></svg>")
 CORR_MATCHES = [[x, y, x * 0.98 + 6, y * 1.01 + 3, (x + y) % 7 != 0] for x in range(60, 760, 70) for y in range(80, 760, 85)]
+HELIX = [[round(math.cos(i / 6), 4), round(math.sin(i / 6), 4), round(i / 40, 4)] for i in range(120)]
+PLY_CLOUD = "ply\nformat ascii 1.0\nelement vertex 200\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n" + "".join(
+    f"{(i % 20) / 10 - 1:.2f} {(i // 20) / 5 - 1:.2f} -0.2 {40 + i % 200} 120 200\n" for i in range(200))
 
 GALLERY = [
     ("user", "How do the five matchers compare on the PointMatch Atlas subset? Include speed."),
@@ -307,6 +311,21 @@ GALLERY = [
                                   "keypoints": {"left": [[100, 100], [300, 300]]},
                                   "boxes": {"right": [{"box": [200, 200, 180, 120], "label": "building"}]}}),
     ])),
+    ("user", "Show the reconstruction and where the queries landed."),
+    ("assistant", "\n\n".join([
+        fence("scene3d", {"title": "Synthetic reconstruction (test fixture)", "illustrative": True, "up": "z",
+                          "points": [{"label": "Helix", "positions": HELIX, "values": [p[2] for p in HELIX], "size": 4},
+                                     {"label": "Ground (PLY)", "src": "recon/ground.ply", "size": 3}],
+                          "cameras": [{"position": [2.5, 0, 1.5], "look_at": [0, 0, 1.5], "label": "cam A"},
+                                      {"position": [0, 2.5, 1.5], "rotation": [[-1, 0, 0], [0, 0, -1], [0, -1, 0]], "label": "cam B", "colour": "#ff9e8a"}],
+                          "lines": [{"label": "Trajectory", "points": [[2.5, 0, 1.5], [1.8, 1.8, 1.5], [0, 2.5, 1.5]]}],
+                          "meshes": [{"label": "Plane", "vertices": [[-1, -1, 3], [1, -1, 3], [1, 1, 3], [-1, 1, 3]], "faces": [[0, 1, 2], [0, 2, 3]], "opacity": 0.4}],
+                          "labels": [{"position": [0, 0, 3.2], "text": "top"}]}),
+        fence("map", {"title": "Query locations (test fixture bounds)", "image": {"src": "log-asset:gallery/ortho.jpg", "bounds": [[32.0700, 34.7700], [32.0760, 34.7790]], "label": "Orthophoto"},
+                      "layers": [{"type": "points", "label": "Ground truth", "coords": [[32.0731, 34.7741], [32.0745, 34.7760]], "labels": ["q1", "q2"], "colour": "#6fe39a"},
+                                 {"type": "line", "label": "Error q1", "coords": [[32.0731, 34.7741], [32.0736, 34.7752]], "dashed": True, "colour": "#ff7a6b"},
+                                 {"type": "polygon", "label": "Search area", "coords": [[32.0720, 34.7720], [32.0750, 34.7720], [32.0750, 34.7770], [32.0720, 34.7770]]}]}),
+    ])),
 ]
 
 
@@ -347,7 +366,8 @@ def prepare_assets(assets):
 class RichBrowserTests(unittest.TestCase):
     THREAD = 7
     FILES = {"results/backends.csv": (BACKENDS_CSV, "text/csv; charset=utf-8"),
-             "reports/pilot-b.html": (ARTIFACT, "text/html; charset=utf-8")}
+             "reports/pilot-b.html": (ARTIFACT, "text/html; charset=utf-8"),
+             "recon/ground.ply": (PLY_CLOUD, "application/octet-stream")}
 
     @classmethod
     def setUpClass(cls):
@@ -442,7 +462,7 @@ class RichBrowserTests(unittest.TestCase):
 
     def wait_rendered(self):
         self.page.wait_for_function("""() => {
-            const hosts = [...document.querySelectorAll('#rich-gallery hub-rich')];
+            const hosts = [...document.querySelectorAll('#rich-gallery hub-rich:not([data-type=scene3d])')];  // 3D scenes start when visible
             return hosts.length && hosts.every(h => !h.querySelector('.rich-skeleton'))
                 && [...document.querySelectorAll('#rich-gallery hub-rich[data-type=chart]')].every(h => h.querySelector('.main-svg, .rich-error, .rich-notice'));
         }""", timeout=20000)
@@ -555,6 +575,10 @@ class RichBrowserTests(unittest.TestCase):
             ("artifact", {"path": "", "height": 50}),
             ("callout", {"tone": "loud", "text": 5}),
             ("callout", ["text"]),
+            ("scene3d", {"points": [{"positions": [[1, 2]], "src": "a.ply"}], "cameras": [{"position": [0, 0, 0], "rotation": [[1, 0, 0]], "look_at": [1, 1, 1], "fov": 200}]}),
+            ("scene3d", {"title": "empty", "up": "x", "meshes": [{"vertices": [[0, 0, 0]], "faces": [[0, 1, -1]]}]}),
+            ("map", {"layers": [{"type": "points", "coords": [[91, 0], [0, -181], [1]]}], "image": {"src": "x.png", "bounds": [[0, 0]]}}),
+            ("map", {"title": "x"}),
         ]
         for kind, spec in cases:
             with self.subTest(kind=kind, spec=spec):
@@ -566,7 +590,7 @@ class RichBrowserTests(unittest.TestCase):
             self.assertEqual(self.page.evaluate("([k, s]) => hubRich.validate(k, s)", [kind, component["example"]]), [])
 
     def test_visual_components_interact(self):
-        self.open_gallery(GALLERY[-2:])
+        self.open_gallery(GALLERY[-4:-2])
         self.wait_rendered()
         gallery = self.page.locator("#rich-gallery")
         # Tabs: lazy panels, keyboard navigation, nested chart with a Pareto front over the labelled points.
@@ -629,6 +653,79 @@ class RichBrowserTests(unittest.TestCase):
                 self.page.evaluate("window.scrollBy(0, -40)")
                 self.page.wait_for_timeout(250)
                 self.page.screenshot(path=f"{target}/visual-{kind}.png")
+
+    def test_scene3d_and_offline_map(self):
+        external, errors = [], []
+        self.page.on("request", lambda r: external.append(r.url) if not r.url.startswith((self.url, "data:")) else None)
+        self.page.on("pageerror", lambda e: errors.append(str(e)))
+        self.open_gallery(GALLERY[-2:])
+        self.wait_rendered()
+        gallery = self.page.locator("#rich-gallery")
+        # scene3d: three.js loads lazily, PLY comes through the thread file endpoint, layers toggle, orbit redraws.
+        scene = gallery.locator("hub-rich[data-type=scene3d]")
+        scene.locator("canvas.rich-scene-canvas").wait_for(timeout=20000)
+        self.assertEqual(scene.locator(".rich-badge").inner_text(), "Illustrative")
+        self.assertIn("320 points", scene.inner_text())  # 120 inline + 200 from the PLY
+        self.assertIn("2 cameras", scene.inner_text())
+        labels = scene.locator(".rich-scene-label")
+        self.assertEqual(labels.evaluate_all("n => n.map(x => x.textContent)"), ["cam A", "cam B", "top"])
+        self.assertTrue(labels.nth(2).is_visible())
+        canvas = scene.locator("canvas")
+        canvas.scroll_into_view_if_needed()
+        box = canvas.bounding_box()
+        self.page.mouse.move(box["x"] + 200, box["y"] + 200)
+        self.page.mouse.down(); self.page.mouse.move(box["x"] + 320, box["y"] + 240, steps=4); self.page.mouse.up()
+        self.page.wait_for_timeout(100)
+        before = labels.nth(0).evaluate("n => n.style.transform")
+        scene.get_by_role("checkbox", name="Labels", exact=True).uncheck()
+        self.page.wait_for_timeout(100)
+        self.assertFalse(labels.nth(2).is_visible())
+        scene.get_by_role("button", name="Reset view").click()
+        self.page.wait_for_timeout(100)
+        self.assertNotEqual(labels.nth(0).evaluate("n => n.style.transform"), before)
+        # map: offline SVG over a local image, layers, scale bar, zoom keeps the cursor point fixed.
+        geo = gallery.locator("hub-rich[data-type=map]")
+        geo.locator("svg.rich-map image").wait_for()
+        self.assertEqual(geo.locator(".rich-map-layer.points circle").count(), 2)
+        self.assertEqual(geo.locator(".rich-map-layer.polygon path").count(), 1)
+        self.assertRegex(geo.locator(".rich-map-scale text").text_content(), r"^\d+(\.\d+)? (m|km)$")
+        geo.scroll_into_view_if_needed()
+        mbox = geo.locator("svg.rich-map").bounding_box()
+        cx, cy = mbox["x"] + mbox["width"] / 2, mbox["y"] + mbox["height"] / 2
+        self.page.mouse.move(cx, cy)
+        here = geo.locator(".rich-map-readout").inner_text()
+        self.assertRegex(here, r"^32\.07\d+, 34\.77\d+$")
+        width = geo.locator("svg.rich-map image").evaluate("n => +n.getAttribute('width')")
+        self.page.mouse.wheel(0, -400)
+        self.page.wait_for_function("w => +document.querySelector('svg.rich-map image').getAttribute('width') > w * 1.5", arg=width)
+        self.page.mouse.move(cx + 1, cy); self.page.mouse.move(cx, cy)
+        self.assertEqual(geo.locator(".rich-map-readout").inner_text()[:7], here[:7])
+        geo.get_by_role("checkbox", name="Ground truth").uncheck()
+        self.assertEqual(geo.locator(".rich-map-layer.points").count(), 0)
+        self.assertEqual(external, [])
+        self.assertEqual(errors, [])
+        if target := os.environ.get("HUB_RICH_SHOTS"):
+            Path(target).mkdir(parents=True, exist_ok=True)
+            geo.get_by_role("checkbox", name="Ground truth").check()
+            geo.get_by_role("button", name="Reset view").click()
+            for kind in ("scene3d", "map"):
+                host = gallery.locator(f"hub-rich[data-type={kind}]")
+                host.evaluate("n => n.scrollIntoView({block: 'start'})")
+                self.page.evaluate("window.scrollBy(0, -40)")
+                self.page.wait_for_timeout(300)
+                self.page.screenshot(path=f"{target}/visual-{kind}.png")
+
+    def test_scene3d_releases_offscreen_webgl_contexts(self):
+        scene = {"points": [{"positions": [[0, 0, 0], [1, 1, 1]]}]}
+        self.open_gallery([("assistant", "\n\n".join(fence("scene3d", {**scene, "title": f"Scene {i}", "height": 300}) + "\n\n" + "filler\n\n" * 30 for i in range(9)))])
+        hosts = self.page.locator("#rich-gallery hub-rich[data-type=scene3d]")
+        for i in range(9):
+            hosts.nth(i).scroll_into_view_if_needed()
+            hosts.nth(i).locator("canvas, .rich-scene-snapshot").first.wait_for(timeout=20000)
+        self.assertLessEqual(self.page.locator("#rich-gallery canvas.rich-scene-canvas").count(), 6)
+        self.assertGreaterEqual(self.page.locator("#rich-gallery .rich-scene-snapshot").count(), 3)
+        hosts.nth(0).scroll_into_view_if_needed()
+        hosts.nth(0).locator("canvas.rich-scene-canvas").wait_for()  # resumes when scrolled back
 
     def test_full_mermaid_renders_other_diagram_types_as_inert_images(self):
         external = []

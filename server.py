@@ -52,6 +52,7 @@ FILE_TYPES = {
     ".md": "text/markdown; charset=utf-8", ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8",
     ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
     ".webp": "image/webp", ".avif": "image/avif",
+    ".ply": "application/octet-stream",  # scene3d point clouds (parsed by the page, never executed)
 }
 FILE_LIMIT = 25 * 1024 * 1024
 # Agent-made HTML/SVG may run scripts, but only in an opaque sandboxed origin without hub cookies or same-origin access.

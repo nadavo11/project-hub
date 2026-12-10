@@ -2,8 +2,8 @@
 // Specs are validated against rich-schema.json (shared with rich_components.py); renderers build DOM only (no innerHTML).
 const hubRich = (() => {
     'use strict';
-    const TYPES = ['chart', 'table', 'metrics', 'images', 'compare', 'overlay', 'sources', 'links', 'artifact', 'callout', 'tabs', 'details', 'figure', 'demo', 'correspondences'];
-    const LABELS = { chart: 'chart', table: 'table', metrics: 'metrics', images: 'images', compare: 'comparison', overlay: 'overlay', sources: 'sources', links: 'links', artifact: 'artifact', callout: 'callout', tabs: 'tabs', details: 'details', figure: 'figure', demo: 'interactive demo', correspondences: 'correspondences', mermaid: 'diagram' };
+    const TYPES = ['chart', 'table', 'metrics', 'images', 'compare', 'overlay', 'sources', 'links', 'artifact', 'callout', 'tabs', 'details', 'figure', 'demo', 'correspondences', 'scene3d', 'map'];
+    const LABELS = { chart: 'chart', table: 'table', metrics: 'metrics', images: 'images', compare: 'comparison', overlay: 'overlay', sources: 'sources', links: 'links', artifact: 'artifact', callout: 'callout', tabs: 'tabs', details: 'details', figure: 'figure', demo: 'interactive demo', correspondences: 'correspondences', scene3d: '3D scene', map: 'map', mermaid: 'diagram' };
     const BASE = new URL('.', document.currentScript?.src || location.href).href;
     const MAX_ERRORS = 20;
     const MAX_DEPTH = 3;
@@ -105,6 +105,10 @@ const hubRich = (() => {
                 if (node.minItems !== undefined && value.length < node.minItems) err(path, `must have at least ${node.minItems} item${node.minItems !== 1 ? 's' : ''}`);
                 if (node.maxItems !== undefined && value.length > node.maxItems) { err(path, `must have at most ${node.maxItems} items (got ${value.length})`); return; }
                 if (node.items) for (let i = 0; i < value.length; i++) { check(value[i], node.items, `${path}[${i}]`); if (errors.length > MAX_ERRORS) return; }
+                if (node.latlon && value.length === 2 && value.every(v => typeName(v) === 'number')) {
+                    if (!(value[0] >= -90 && value[0] <= 90)) err(path, 'latitude must be within [-90, 90]');
+                    if (!(value[1] >= -180 && value[1] <= 180)) err(path, 'longitude must be within [-180, 180]');
+                }
             } else if (kind === 'object') checkObject(value, node, path);
         }
         function checkObject(value, node, path) {
@@ -1524,7 +1528,458 @@ const hubRich = (() => {
         return fig;
     }
 
-    const RENDERERS = { chart: renderChart, table: renderTable, metrics: renderMetrics, images: renderImages, compare: renderCompare, overlay: renderOverlay, sources: renderSources, links: renderLinks, artifact: renderArtifact, callout: renderCallout, tabs: renderTabs, details: renderDetails, figure: renderFigure, demo: renderDemo, correspondences: renderCorrespondences };
+    // ---------- scene3d (three.js, loaded on first use) ----------
+    let threePromise = null;
+    function loadThree() {
+        return (threePromise ||= import(BASE + 'vendor/three/three.module.js').catch(e => { threePromise = null; throw e; }));
+    }
+    const VIRIDIS = [[68, 1, 84], [72, 40, 120], [62, 74, 137], [49, 104, 142], [38, 130, 142], [31, 158, 137], [53, 183, 121], [109, 205, 89], [180, 222, 44], [253, 231, 37]];
+    function viridis(t) {
+        t = Math.min(1, Math.max(0, Number.isFinite(t) ? t : 0)) * (VIRIDIS.length - 1);
+        const i = Math.min(VIRIDIS.length - 2, Math.floor(t)), f = t - i;
+        return VIRIDIS[i].map((c, k) => c + (VIRIDIS[i + 1][k] - c) * f);
+    }
+    // Browsers cap live WebGL contexts (~16); scenes off-screen are released to a snapshot past this budget.
+    const MAX_LIVE_SCENES = 6;
+    const liveScenes = new Set();
+    function pruneScenes() {
+        for (const s of [...liveScenes]) if (!s.host.isConnected) s.release(false);
+        const idle = [...liveScenes].filter(s => !s.visible).sort((a, b) => a.hiddenAt - b.hiddenAt);
+        while (liveScenes.size >= MAX_LIVE_SCENES && idle.length) idle.shift().release(true);
+    }
+    // OpenCV camera-to-world rotation looking from `from` to `to`, with image "up" opposite camera +y.
+    function lookRotation(from, to, up) {
+        const sub = (a, b) => a.map((v, i) => v - b[i]);
+        const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        const norm = a => { const n = Math.hypot(...a) || 1; return a.map(v => v / n); };
+        const z = norm(sub(to, from));
+        let down = up.map(v => -v);
+        if (Math.abs(z[0] * up[0] + z[1] * up[1] + z[2] * up[2]) > 0.999) down = Math.abs(z[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+        const x = norm(cross(down, z)), y = cross(z, x);
+        return [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]];
+    }
+    function renderScene3d(spec, ctx) {
+        const upAxis = spec.up || defaultOf('scene3d', 'up') || 'z';
+        const upVec = upAxis === 'y' ? [0, 1, 0] : upAxis === '-y' ? [0, -1, 0] : [0, 0, 1];
+        const height = spec.height || defaultOf('scene3d', 'height') || 440;
+        const reset = button('Reset view', 'rich-tool-btn', () => state.reset?.(), { title: 'Return to the initial viewpoint' });
+        const { fig, body } = card('scene3d', spec, { tools: [reset] });
+        const stage = el('div', 'rich-scene-stage');
+        stage.style.height = height + 'px';
+        stage.append(skeleton(height - 2, 'Loading 3D view…'));
+        const hint = el('div', 'rich-scene-hint', 'Drag to orbit · right-drag or shift-drag to pan · wheel to zoom');
+        const controls = el('div', 'rich-corr-controls');
+        body.append(stage, controls);
+
+        // Layers are plain data until three.js is loaded; each gets a legend toggle.
+        const layers = [];
+        const pick = (k, colour) => colour || PALETTE[k % PALETTE.length];
+        (spec.points || []).forEach((p, k) => layers.push({ kind: 'points', spec: p, label: p.label || `Points ${k + 1}`, colour: pick(k, p.colour) }));
+        if (spec.cameras?.length) layers.push({ kind: 'cameras', spec: spec.cameras, label: `Cameras ${spec.cameras.length}`, colour: spec.cameras[0].colour || '#f3cf86' });
+        (spec.lines || []).forEach((l, k) => layers.push({ kind: 'line', spec: l, label: l.label || `Line ${k + 1}`, colour: pick(k + 5, l.colour) }));
+        (spec.meshes || []).forEach((m, k) => layers.push({ kind: 'mesh', spec: m, label: m.label || `Mesh ${k + 1}`, colour: pick(k + 4, m.colour) }));
+        if (spec.labels?.length) layers.push({ kind: 'labels', spec: spec.labels, label: 'Labels', colour: '#adb6ce' });
+        for (const layer of layers) layer.visible = true;
+        const counted = (spec.points || []).reduce((n, p) => n + (p.positions?.length || 0), 0);
+        const stats = el('span', 'rich-corr-stats', [counted ? `${counted.toLocaleString()} points` : '', spec.cameras?.length ? `${spec.cameras.length} camera${spec.cameras.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · '));
+        for (const layer of layers) {
+            const id = `rich-scene-${Math.random().toString(36).slice(2, 9)}`;
+            const row = el('label', 'rich-corr-toggle', undefined, { for: id });
+            const box = el('input', '', undefined, { type: 'checkbox', id });
+            box.checked = true;
+            box.addEventListener('change', () => { layer.visible = box.checked; state.applyVisibility?.(); });
+            const dot = el('span', 'rich-corr-dot', undefined, { 'aria-hidden': 'true' });
+            dot.style.background = layer.colour;
+            row.append(box, dot, el('span', '', layer.label));
+            controls.append(row);
+        }
+        controls.append(stats);
+
+        // Validated values that still need resolving (PLY sources) are checked before any GPU work.
+        for (const layer of layers) if (layer.kind === 'points' && layer.spec.src) {
+            layer.where = resolveSrc(layer.spec.src, ctx);
+            if (!layer.where.url) { stage.replaceChildren(notice(`Point cloud unavailable: ${layer.where.error || 'remote files are not loaded'}`, 'warn')); return fig; }
+        }
+        const state = { host: fig, visible: false, hiddenAt: 0, view: null, snapshot: null };
+        let starting = false;
+        async function start() {
+            if (state.renderer || starting) return;
+            starting = true;
+            try {
+                const THREE = await loadThree();
+                const PLY = layers.some(l => l.where) ? (await import(BASE + 'vendor/three/PLYLoader.js')).PLYLoader : null;
+                const clouds = await Promise.all(layers.map(l => (l.where ? new PLY().loadAsync(l.where.url) : null)));
+                if (!fig.isConnected) return;
+                pruneScenes();
+                build(THREE, clouds);
+            } catch (e) {
+                stage.replaceChildren(notice(`3D view unavailable: ${e.message || e}`, 'warn'));
+            } finally { starting = false; }
+        }
+        function build(THREE, clouds) {
+            let renderer;
+            try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); }
+            catch { stage.replaceChildren(notice('3D view needs WebGL, which this browser has disabled.', 'warn')); return; }
+            const srgb = (r, g, b) => new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+            renderer.setClearColor(0x000000, 0);
+            const scene = new THREE.Scene();
+            // Data frame → three.js (y up).
+            const world = new THREE.Group();
+            if (upAxis === 'z') world.rotation.x = -Math.PI / 2;
+            else if (upAxis === '-y') world.rotation.x = Math.PI;
+            scene.add(world);
+            scene.add(new THREE.AmbientLight(0xffffff, 1.6));
+            const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+            sun.position.set(1, 2, 1.5);
+            scene.add(sun);
+            const disposables = [];
+            const keep = o => { if (o.geometry) disposables.push(o.geometry); if (o.material) disposables.push(o.material); return o; };
+            const flat = arr => { const out = new Float32Array(arr.length * 3); arr.forEach((p, i) => out.set(p, i * 3)); return out; };
+            const anchors = [];  // HTML labels: {pos (data), text, layer}
+            // Scene extent from data (cameras by position) sizes frusta, grid and axes.
+            const box = new THREE.Box3();
+            const grow = p => box.expandByPoint(new THREE.Vector3(p[0], p[1], p[2]));
+            for (const l of layers) {
+                if (l.kind === 'points' && l.spec.positions) l.spec.positions.forEach(grow);
+                if (l.kind === 'line') l.spec.points.forEach(grow);
+                if (l.kind === 'mesh') l.spec.vertices.forEach(grow);
+                if (l.kind === 'cameras') l.spec.forEach(c => { grow(c.position); if (c.look_at) grow(c.look_at); });
+            }
+            clouds.forEach(g => { if (g) { g.computeBoundingBox(); box.union(g.boundingBox); } });
+            if (box.isEmpty()) box.set(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 1));
+            const size = Math.max(box.getSize(new THREE.Vector3()).length(), 1e-6);
+            const centre = box.getCenter(new THREE.Vector3());
+            layers.forEach((l, k) => {
+                const group = new THREE.Group();
+                l.object = group;
+                if (l.kind === 'points') {
+                    const geometry = clouds[k] || new THREE.BufferGeometry();
+                    const p = l.spec;
+                    if (!clouds[k]) geometry.setAttribute('position', new THREE.BufferAttribute(flat(p.positions), 3));
+                    const n = geometry.getAttribute('position').count;
+                    let colours = null;
+                    if (p.colours?.length === n) colours = p.colours.map(c => srgb(...c));
+                    else if (p.values?.length === n) {
+                        const lo = Math.min(...p.values), hi = Math.max(...p.values);
+                        colours = p.values.map(v => srgb(...viridis(hi > lo ? (v - lo) / (hi - lo) : 0.5)));
+                    }
+                    if (colours) { const a = new Float32Array(n * 3); colours.forEach((c, i) => a.set([c.r, c.g, c.b], i * 3)); geometry.setAttribute('color', new THREE.BufferAttribute(a, 3)); }
+                    const material = new THREE.PointsMaterial({ size: p.size || defaultOf('scene3d', 'size') || 2, sizeAttenuation: false, vertexColors: !!geometry.getAttribute('color') });
+                    if (!material.vertexColors) material.color = new THREE.Color(l.colour);
+                    group.add(keep(new THREE.Points(geometry, material)));
+                } else if (l.kind === 'cameras') {
+                    const segs = [];
+                    for (const c of l.spec) {
+                        const R = c.rotation || lookRotation(c.position, c.look_at || [centre.x, centre.y, centre.z], upVec);
+                        const d = c.size || size * 0.06, h = d * Math.tan((c.fov || 60) * Math.PI / 360), w = h * (c.aspect || 1.333);
+                        const toWorld = ([x, y, z]) => R.map((row, i) => row[0] * x + row[1] * y + row[2] * z + c.position[i]);
+                        const o = c.position, corners = [[-w, -h, d], [w, -h, d], [w, h, d], [-w, h, d]].map(toWorld);
+                        const tip = toWorld([0, -h * 1.45, d]);  // image-up marker above the top edge
+                        for (let i = 0; i < 4; i++) segs.push(o, corners[i], corners[i], corners[(i + 1) % 4]);
+                        segs.push(corners[0], tip, tip, corners[1]);
+                        if (c.label) anchors.push({ pos: o, text: c.label, layer: l });
+                    }
+                    const geometry = new THREE.BufferGeometry();
+                    geometry.setAttribute('position', new THREE.BufferAttribute(flat(segs), 3));
+                    const seg = keep(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: l.colour })));
+                    group.add(seg);
+                    // Per-camera colours override the layer colour.
+                    if (l.spec.some(c => c.colour)) {
+                        const per = new Float32Array(segs.length * 3);
+                        let i = 0;
+                        const perCamera = segs.length / l.spec.length;
+                        for (const c of l.spec) { const col = new THREE.Color(c.colour || l.colour); for (let j = 0; j < perCamera; j++, i++) per.set([col.r, col.g, col.b], i * 3); }
+                        geometry.setAttribute('color', new THREE.BufferAttribute(per, 3));
+                        seg.material.vertexColors = true; seg.material.color.set(0xffffff);
+                    }
+                } else if (l.kind === 'line') {
+                    const geometry = new THREE.BufferGeometry();
+                    geometry.setAttribute('position', new THREE.BufferAttribute(flat(l.spec.points), 3));
+                    const Line = l.spec.closed ? THREE.LineLoop : THREE.Line;
+                    group.add(keep(new Line(geometry, new THREE.LineBasicMaterial({ color: l.colour }))));
+                } else if (l.kind === 'mesh') {
+                    const m = l.spec, nv = m.vertices.length;
+                    const faces = m.faces.filter(f => f.every(i => i < nv));
+                    const geometry = new THREE.BufferGeometry();
+                    geometry.setAttribute('position', new THREE.BufferAttribute(flat(m.vertices), 3));
+                    geometry.setIndex(faces.flat());
+                    geometry.computeVertexNormals();
+                    const opacity = m.opacity ?? defaultOf('scene3d', 'opacity') ?? 0.85;
+                    group.add(keep(new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color: l.colour, side: THREE.DoubleSide, transparent: opacity < 1, opacity, wireframe: !!m.wireframe }))));
+                } else if (l.kind === 'labels') {
+                    for (const a of l.spec) anchors.push({ pos: a.position, text: a.text, layer: l });
+                }
+                world.add(group);
+            });
+            const total = layers.reduce((n, l) => n + (l.kind === 'points' ? l.object.children[0].geometry.getAttribute('position').count : 0), 0);
+            stats.textContent = [total ? `${total.toLocaleString()} points` : '', spec.cameras?.length ? `${spec.cameras.length} camera${spec.cameras.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
+            const helpers = new THREE.Group();
+            world.add(helpers);
+            if (spec.axes ?? true) { const ax = keep(new THREE.AxesHelper(size * 0.15)); helpers.add(ax); }
+            world.updateMatrixWorld(true);
+            const wbox = box.clone().applyMatrix4(world.matrixWorld);
+            const target0 = wbox.getCenter(new THREE.Vector3());
+            if (spec.grid ?? true) {
+                const step = Math.pow(10, Math.floor(Math.log10(size / 2)));
+                const span = Math.ceil(size / step) * step;
+                const grid = keep(new THREE.GridHelper(span, Math.round(span / step), 0x5a6480, 0x2c3347));
+                grid.position.set(target0.x, wbox.min.y, target0.z);
+                grid.material.transparent = true; grid.material.opacity = 0.55;
+                scene.add(grid);
+            }
+            const camera = new THREE.PerspectiveCamera(45, 1, size * 1e-3, size * 100);
+            const overlay = el('div', 'rich-scene-labels', undefined, { 'aria-hidden': 'true' });
+            const labelNodes = anchors.map(a => { const n = el('span', 'rich-scene-label', a.text); overlay.append(n); return n; });
+            const canvas = renderer.domElement;
+            canvas.className = 'rich-scene-canvas';
+            canvas.setAttribute('role', 'img');
+            canvas.setAttribute('aria-label', `${spec.title || '3D scene'}: ${layers.map(l => l.label).join(', ')}`);
+            canvas.tabIndex = 0;
+            stage.replaceChildren(canvas, overlay, hint);
+
+            // Orbit around a target with spherical coordinates (three.js y-up frame).
+            const home = { radius: size * 1.4, theta: Math.PI / 4, phi: Math.PI / 3, target: target0.clone() };
+            const view = state.view || { ...home, target: home.target.clone() };
+            const v = new THREE.Vector3();
+            let frame = 0;
+            function draw() {
+                frame = 0;
+                const w = stage.clientWidth || 600, h = stage.clientHeight || height;
+                if (canvas.width !== Math.round(w * renderer.getPixelRatio())) renderer.setSize(w, h, false);
+                camera.aspect = w / h;
+                const s = Math.sin(view.phi);
+                camera.position.set(view.target.x + view.radius * s * Math.sin(view.theta), view.target.y + view.radius * Math.cos(view.phi), view.target.z + view.radius * s * Math.cos(view.theta));
+                camera.lookAt(view.target);
+                camera.updateProjectionMatrix();
+                renderer.render(scene, camera);
+                anchors.forEach((a, i) => {
+                    const node = labelNodes[i];
+                    v.set(...a.pos).applyMatrix4(world.matrixWorld).project(camera);
+                    const show = a.layer.visible && v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1;
+                    node.hidden = !show;
+                    if (show) node.style.transform = `translate(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * h}px)`;
+                });
+            }
+            const schedule = () => { frame ||= requestAnimationFrame(draw); };
+            let drag = null;
+            canvas.addEventListener('pointerdown', e => {
+                canvas.setPointerCapture(e.pointerId);
+                drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey };
+                hint.classList.add('used');
+            });
+            canvas.addEventListener('pointermove', e => {
+                if (!drag) return;
+                const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+                drag.x = e.clientX; drag.y = e.clientY;
+                if (drag.pan) {
+                    const scale = 2 * view.radius * Math.tan(camera.fov * Math.PI / 360) / (stage.clientHeight || height);
+                    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0), up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1);
+                    view.target.addScaledVector(right, -dx * scale).addScaledVector(up, dy * scale);
+                } else {
+                    view.theta -= dx * 0.008;
+                    view.phi = Math.min(Math.PI - 0.05, Math.max(0.05, view.phi - dy * 0.008));
+                }
+                schedule();
+            });
+            const end = () => { drag = null; };
+            canvas.addEventListener('pointerup', end);
+            canvas.addEventListener('pointercancel', end);
+            canvas.addEventListener('contextmenu', e => e.preventDefault());
+            canvas.addEventListener('wheel', e => {
+                e.preventDefault();
+                view.radius = Math.min(size * 50, Math.max(size * 0.02, view.radius * Math.exp(e.deltaY * 0.0012)));
+                schedule();
+            }, { passive: false });
+            canvas.addEventListener('keydown', e => {
+                const k = { ArrowLeft: [0.1, 0], ArrowRight: [-0.1, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1] }[e.key];
+                if (k) { e.preventDefault(); view.theta += k[0]; view.phi = Math.min(Math.PI - 0.05, Math.max(0.05, view.phi - k[1])); schedule(); }
+                else if (e.key === '+' || e.key === '=' || e.key === '-') { view.radius *= e.key === '-' ? 1.15 : 1 / 1.15; schedule(); }
+            });
+            const resize = new ResizeObserver(schedule);
+            resize.observe(stage);
+            state.reset = () => { Object.assign(view, { ...home, target: home.target.clone() }); schedule(); };
+            state.applyVisibility = () => { for (const l of layers) l.object && (l.object.visible = l.visible); schedule(); };
+            state.renderer = renderer;
+            state.release = snapshot => {
+                if (!state.renderer) return;
+                if (snapshot && fig.isConnected) {
+                    draw();
+                    const img = el('img', 'rich-scene-snapshot', undefined, { src: canvas.toDataURL('image/png'), alt: 'Paused 3D view' });
+                    stage.replaceChildren(img, el('div', 'rich-scene-hint', 'Paused to save memory · scroll here to resume'));
+                }
+                cancelAnimationFrame(frame); frame = 0;
+                resize.disconnect();
+                disposables.forEach(d => d.dispose?.());
+                renderer.dispose(); renderer.forceContextLoss();
+                state.renderer = null; state.view = view;
+                liveScenes.delete(state);
+            };
+            liveScenes.add(state);
+            state.applyVisibility();
+            draw();
+        }
+        const io = new IntersectionObserver(entries => {
+            for (const e of entries) {
+                state.visible = e.isIntersecting;
+                if (e.isIntersecting) start();
+                else state.hiddenAt = performance.now();
+            }
+        }, { rootMargin: '200px' });
+        io.observe(stage);
+        return fig;
+    }
+
+    // ---------- map (offline: our own SVG, no tiles or network) ----------
+    function niceStep(raw) {
+        const p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+        return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p;
+    }
+    function renderMap(spec, ctx) {
+        const height = spec.height || defaultOf('map', 'height') || 460;
+        const reset = button('Reset view', 'rich-tool-btn', () => { fit(); paint(); }, { title: 'Fit everything in view' });
+        const { fig, body } = card('map', spec, { tools: [reset] });
+        const stage = el('div', 'rich-map-stage');
+        stage.style.height = height + 'px';
+        const readout = el('div', 'rich-map-readout', '', { 'aria-live': 'off' });
+        const controls = el('div', 'rich-corr-controls');
+        body.append(stage, controls);
+        const layers = (spec.layers || []).map((l, k) => ({ ...l, colour: l.colour || PALETTE[k % PALETTE.length], visible: true, name: l.label || `${l.type[0].toUpperCase()}${l.type.slice(1)} ${k + 1}` }));
+        let image = null;
+        if (spec.image) {
+            const where = resolveSrc(spec.image.src, ctx, { images: true });
+            if (!where.url) { stage.replaceChildren(notice(`Map image unavailable: ${where.error || 'remote images are not loaded (maps are offline)'}`, 'warn')); }
+            else {
+                const [[s, w], [n, e]] = spec.image.bounds;
+                image = { url: where.url, south: Math.min(s, n), north: Math.max(s, n), west: Math.min(w, e), east: Math.max(w, e), opacity: spec.image.opacity ?? 1, visible: true, name: spec.image.label || 'Image' };
+            }
+        }
+        // Extent of everything drawn.
+        let south = Infinity, north = -Infinity, west = Infinity, east = -Infinity;
+        const grow = (lat, lon) => { south = Math.min(south, lat); north = Math.max(north, lat); west = Math.min(west, lon); east = Math.max(east, lon); };
+        if (image) { grow(image.south, image.west); grow(image.north, image.east); }
+        for (const l of layers) for (const [lat, lon] of l.coords) grow(lat, lon);
+        if (!Number.isFinite(south)) { stage.replaceChildren(notice('Nothing to draw.', 'muted')); return fig; }
+        const lat0 = (south + north) / 2, k0 = Math.cos(lat0 * Math.PI / 180) || 1e-6;
+        // Local equirectangular projection: x = lon·cos(lat0), y = −lat (degrees); view maps that to pixels.
+        const X = lon => lon * k0, Y = lat => -lat;
+        const view = { cx: 0, cy: 0, scale: 1 };
+        const size = () => [stage.clientWidth || 640, stage.clientHeight || height];
+        function fit() {
+            const [W, H] = size();
+            const span = [Math.max((east - west) * k0, 1e-6), Math.max(north - south, 1e-6)];
+            view.cx = X((west + east) / 2); view.cy = Y((south + north) / 2);
+            view.scale = Math.min(W / span[0], H / span[1]) * 0.86;
+            if (south === north && west === east) view.scale = W / 0.01;
+        }
+        const toPx = (lat, lon) => { const [W, H] = size(); return [W / 2 + (X(lon) - view.cx) * view.scale, H / 2 + (Y(lat) - view.cy) * view.scale]; };
+        const toLatLon = (px, py) => { const [W, H] = size(); return [-((py - H / 2) / view.scale + view.cy), ((px - W / 2) / view.scale + view.cx) / k0]; };
+        const svg = svgEl('svg', { class: 'rich-map', role: 'img', 'aria-label': `${spec.title || 'Map'}: ${layers.map(l => l.name).join(', ')}` });
+        const fmtDeg = (v, step) => v.toFixed(Math.max(0, Math.min(6, -Math.floor(Math.log10(step)))));
+        function paint() {
+            const [W, H] = size();
+            svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+            svg.setAttribute('width', W); svg.setAttribute('height', H);
+            const nodes = [];
+            if (image?.visible) {
+                const [x1, y1] = toPx(image.north, image.west), [x2, y2] = toPx(image.south, image.east);
+                nodes.push(svgEl('image', { href: image.url, x: x1, y: y1, width: x2 - x1, height: y2 - y1, preserveAspectRatio: 'none', opacity: image.opacity }));
+            }
+            // Graticule with degree labels.
+            const [nLat, wLon] = toLatLon(0, 0), [sLat, eLon] = toLatLon(W, H);
+            const step = niceStep(Math.max(eLon - wLon, nLat - sLat) / 6);
+            const grid = svgEl('g', { class: 'rich-map-grid' });
+            for (let lon = Math.ceil(wLon / step) * step; lon <= eLon; lon += step) {
+                const [x] = toPx(0, lon);
+                grid.append(svgEl('line', { x1: x, y1: 0, x2: x, y2: H }), svgEl('text', { x: x + 3, y: H - 6 }, `${fmtDeg(lon, step)}°`));
+            }
+            for (let lat = Math.ceil(sLat / step) * step; lat <= nLat; lat += step) {
+                const [, y] = toPx(lat, 0);
+                grid.append(svgEl('line', { x1: 0, y1: y, x2: W, y2: y }), svgEl('text', { x: 4, y: y - 3 }, `${fmtDeg(lat, step)}°`));
+            }
+            nodes.push(grid);
+            for (const l of layers) {
+                if (!l.visible) continue;
+                const pts = l.coords.map(([lat, lon]) => toPx(lat, lon));
+                const g = svgEl('g', { class: `rich-map-layer ${l.type}` });
+                if (l.type === 'points') {
+                    pts.forEach(([x, y], i) => {
+                        const c = svgEl('circle', { cx: x, cy: y, r: l.radius || 5, fill: l.colour, stroke: '#0b0d14', 'stroke-width': 1.2 });
+                        const [lat, lon] = l.coords[i];
+                        c.append(svgEl('title', {}, `${l.labels?.[i] ? l.labels[i] + ' · ' : ''}${l.name} · ${lat.toFixed(6)}, ${lon.toFixed(6)}`));
+                        g.append(c);
+                    });
+                } else {
+                    const d = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join('') + (l.type === 'polygon' ? 'Z' : '');
+                    const path = svgEl('path', { d, stroke: l.colour, 'stroke-width': 2.4, fill: l.type === 'polygon' ? l.colour : 'none', 'fill-opacity': l.type === 'polygon' ? (l.fill_opacity ?? 0.2) : 0, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });
+                    if (l.dashed) path.setAttribute('stroke-dasharray', '7 5');
+                    path.append(svgEl('title', {}, l.name));
+                    g.append(path);
+                }
+                nodes.push(g);
+            }
+            // Scale bar (metres at the view centre) and north arrow.
+            if (spec.scale_bar ?? true) {
+                const [cLat] = toLatLon(W / 2, H / 2);
+                const mPerPx = 111320 * Math.cos(cLat * Math.PI / 180) / (view.scale * k0);
+                const metres = niceStep(mPerPx * 110), px = metres / mPerPx;
+                const g = svgEl('g', { class: 'rich-map-scale', transform: `translate(${W - px - 18}, ${H - 30})` });
+                g.append(svgEl('path', { d: `M0 -6V0H${px}V-6` }), svgEl('text', { x: px / 2, y: -9, 'text-anchor': 'middle' }, metres >= 1000 ? `${fmt(metres / 1000)} km` : `${fmt(metres)} m`));
+                nodes.push(g);
+            }
+            const north = svgEl('g', { class: 'rich-map-north', transform: `translate(${W - 22}, 26)` });
+            north.append(svgEl('path', { d: 'M0 -14L6 4L0 0L-6 4Z' }), svgEl('text', { x: 0, y: 17, 'text-anchor': 'middle' }, 'N'));
+            nodes.push(north);
+            svg.replaceChildren(...nodes);
+        }
+        let frame = 0;
+        const schedule = () => { frame ||= requestAnimationFrame(() => { frame = 0; paint(); }); };
+        let drag = null;
+        svg.addEventListener('pointerdown', e => { svg.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY }; svg.classList.add('dragging'); });
+        svg.addEventListener('pointermove', e => {
+            const r = svg.getBoundingClientRect();
+            const [lat, lon] = toLatLon(e.clientX - r.left, e.clientY - r.top);
+            readout.textContent = `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+            if (!drag) return;
+            view.cx -= (e.clientX - drag.x) / view.scale; view.cy -= (e.clientY - drag.y) / view.scale;
+            drag.x = e.clientX; drag.y = e.clientY;
+            schedule();
+        });
+        const end = () => { drag = null; svg.classList.remove('dragging'); };
+        svg.addEventListener('pointerup', end);
+        svg.addEventListener('pointercancel', end);
+        svg.addEventListener('pointerleave', () => { readout.textContent = ''; });
+        svg.addEventListener('wheel', e => {
+            e.preventDefault();
+            const r = svg.getBoundingClientRect(), [W, H] = size();
+            const mx = e.clientX - r.left - W / 2, my = e.clientY - r.top - H / 2;
+            const f = Math.exp(-e.deltaY * 0.0015);
+            // Keep the point under the cursor fixed while zooming.
+            view.cx += mx / view.scale - mx / (view.scale * f); view.cy += my / view.scale - my / (view.scale * f);
+            view.scale *= f;
+            schedule();
+        }, { passive: false });
+        if (!stage.firstChild) stage.append(svg, readout);
+        const toggle = (item, colour) => {
+            const id = `rich-map-${Math.random().toString(36).slice(2, 9)}`;
+            const row = el('label', 'rich-corr-toggle', undefined, { for: id });
+            const box = el('input', '', undefined, { type: 'checkbox', id });
+            box.checked = true;
+            box.addEventListener('change', () => { item.visible = box.checked; paint(); });
+            const dot = el('span', 'rich-corr-dot', undefined, { 'aria-hidden': 'true' });
+            dot.style.background = colour;
+            row.append(box, dot, el('span', '', item.name));
+            return row;
+        };
+        if (image) controls.append(toggle(image, '#adb6ce'));
+        for (const l of layers) controls.append(toggle(l, l.colour));
+        controls.append(el('span', 'rich-corr-stats', 'Offline · equirectangular · WGS84'));
+        let fitted = false;
+        new ResizeObserver(() => { if (!stage.isConnected || !stage.clientWidth) return; if (!fitted) { fit(); fitted = true; } paint(); }).observe(stage);
+        return fig;
+    }
+
+    const RENDERERS = { chart: renderChart, table: renderTable, metrics: renderMetrics, images: renderImages, compare: renderCompare, overlay: renderOverlay, sources: renderSources, links: renderLinks, artifact: renderArtifact, callout: renderCallout, tabs: renderTabs, details: renderDetails, figure: renderFigure, demo: renderDemo, correspondences: renderCorrespondences, scene3d: renderScene3d, map: renderMap };
 
     // ---------- custom element ----------
     // Re-rendered streaming drafts hand finished components over instead of rebuilding them (charts keep state).

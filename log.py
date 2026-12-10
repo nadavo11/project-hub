@@ -27,6 +27,7 @@ BLOCK_ORIGINS = ("original", "borrowed", "modified")
 INTERVENTION_BASIS = ("hypothesis", "established")
 PROTOCOL = Path(__file__).resolve().parent / "docs" / "RESEARCH_LOG_PROTOCOL.md"
 IMAGE_SUFFIXES = (".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif")
+ASSET_SUFFIXES = IMAGE_SUFFIXES + (".ply",)  # scene3d point clouds
 MAX_ENTRIES = 2000
 MAX_PARENTS = 12
 MAX_DIAGRAMS = 6
@@ -242,7 +243,7 @@ class LogStore:
             return None
         root = self.assets.resolve()
         file = (root / relative).resolve()
-        if not file.is_relative_to(root) or file.suffix.lower() not in IMAGE_SUFFIXES:
+        if not file.is_relative_to(root) or file.suffix.lower() not in ASSET_SUFFIXES:
             return None
         return file
 

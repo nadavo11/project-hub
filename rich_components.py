@@ -124,6 +124,11 @@ class _Validator:
                     self.check(item, node["items"], f"{path}[{i}]")
                     if len(self.errors) > MAX_ERRORS:
                         return
+            if node.get("latlon") and len(value) == 2 and all(_type_name(v) == "number" for v in value):
+                if not -90 <= value[0] <= 90:
+                    self.err(path, "latitude must be within [-90, 90]")
+                if not -180 <= value[1] <= 180:
+                    self.err(path, "longitude must be within [-180, 180]")
         elif kind == "object":
             self.check_object(value, node, path)
 
