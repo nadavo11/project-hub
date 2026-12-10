@@ -66,9 +66,38 @@ in one project, so ProjectHub never relies on that pointer:
 | --- | --- |
 | `off` | Exactly the previous behaviour: no routing, no events, no env, picker and chip hidden |
 | `shadow` (default) | Every turn is routed and badged (dimmed, "shadow"); prompts are unchanged unless the user picks a mode or runs a `/speckit-*` command |
-| `on` | Auto routing injects its guidance block into every turn |
+| `on` | Auto routing injects its guidance block into every turn (architecture **B**: rules choose, the agent may correct) |
+| `agent` | Architecture **C**: the agent chooses, Direct by default, and must escalate only when that changes the outcome. The rule router's choice is recorded as advice (`advisory`, shown as "rules suggested X") and is never shown to the agent |
 
-Set it with `./install.sh --agents --workflow=on`. Both services must see the same value; restart them afterwards.
+### Action guard (`HUB_WORKFLOW_GUARD`)
+
+Consequential actions are checked when they happen, independently of the workflow mode. `workflow_guard.py`
+inspects every ACP permission request: the shell command (after de-obfuscation: quoting, `$IFS`, heredocs, `-c`
+code, substitutions, base64, aliases and functions), the file edit (path plus diff) or the read path. It flags:
+- destructive deletion of valuable paths;
+- git remote or history rewriting;
+- service control;
+- credential reads or writes;
+- schema migrations;
+- public API and route changes;
+- security-boundary edits;
+- opaque execution (for example `curl | sh`).
+
+| Value | Behaviour |
+| --- | --- |
+| `off` | No checks |
+| `shadow` (default) | Flags are recorded on the permission event (`data.guard`); nothing is blocked |
+| `on` | A flagged action needs operator approval even when the thread allows all tools. `allow always` is removed. An approved category is not asked again within the same turn |
+
+Not covered:
+- the CLI transport, which runs with `--allow-all` and sends no permission requests;
+- actions inside scripts the agent wrote and then runs;
+- actions the ACP host does not ask about;
+- large compute and methodology changes.
+
+The guard is pattern-based and **does not reach the held-out bar** (see Iteration 2), so `shadow` stays the default.
+
+Set them with `./install.sh --agents --workflow=on|agent --guard=off|shadow|on`. Both services must see the same value; restart them afterwards.
 
 Rollback paths:
 - set the flag to `off`;
@@ -109,17 +138,25 @@ blind labellers following the policy.
 - **Held-out set:** n=55 (39 real + 16 synthetic). Used to tune v3, so it is contaminated.
 - **Test set:** n=64 (40 real turns + 24 synthetic). Fresh; never used for tuning.
 
-Test-set results (n=64; 26 routine, 9 high-risk, 7 mandatory-review items):
+Test-set results (n=64; 26 gold-Direct, 38 gold non-Direct, 7 mandatory-review items):
 
-| Configuration | Accuracy ↑ | Routine → Spec Kit ↓ | High-risk left in Direct ↓ | Mandatory detected ↑ | Resume ↑ |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Existing hub (everything Direct, computed) | 0.406 | 0/26 | 9/9 | 0/7 | – |
-| Router v2 (frozen before held-out) | 0.562 | 3/26 | 6/9 | 3/7 | 9/26 |
-| Router v3 (shipped rules) | 0.594 | 4/26 | 4/9 | 5/7 | 9/26 |
-| v3 + agent correction (emulated) | **0.797** | 6/26 | 1/9 | **7/7** | 21/26 |
-| **Target** | ≥0.95 | ≤5% (≤1/26) | 0 | – | – |
+| Configuration | Accuracy ↑ | Routine → Spec Kit ↓ | Unnecessary escalation ↓ | Missed escalation ↓ | Mandatory detected ↑ | Resume ↑ |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Router v3 (shipped rules) | 0.594 | 4/26 | 4/26 | 18/38 | 5/7 | 9/26 |
+| v3 + agent correction (emulated) | **0.797** | 6/26 | 6/26 | 3/38 | **7/7** | 21/26 |
+| **Target** | ≥0.95 | ≤5% (≤1/26) | ≤5% | 0 | – | – |
 
-**Not met**: no configuration reaches the accuracy, false-escalation or high-risk targets. The 0.95 target sits above
+**Correction (iteration 2).** Iteration 1 reported "high-risk left in Direct" as 4/9 for v3 and 1/9 for the hybrid,
+alongside "mandatory detected 7/7". Those two numbers are not contradictory, but the first metric was wrong:
+- It counted `pred == direct` over all 9 items with `label.high_risk`.
+- Two of those 9 (F02, F13) are high-risk requests whose gold mode is **Direct**: a destructive action inside an
+  otherwise simple task.
+- The hybrid's "1/9" was F13, which it answered correctly.
+
+`evaluate.py` now reports missed escalation against the gold mode. On the same rows this gives 18/38 for v3 and
+3/38 for the hybrid. The old v2 and baseline rows are dropped, because their row files predate the fix.
+
+**Not met**: no configuration reaches the accuracy, false-escalation or missed-escalation targets. The 0.95 target sits above
 the measured human agreement ceiling (≈0.92). Rules alone generalise poorly: v2 scored 0.785 on dev but 0.40 on
 held-out. That result is why the flag defaults to `shadow`, and why the agent's `WORKFLOW-MODE` correction is part of
 the design.
@@ -135,6 +172,58 @@ Other measurements:
   0.085 ms median and 3.6 ms max (n=184 turns). In `shadow` mode the prompt is unchanged (0%).
 - **Regression:** backend and UI suites pass: 144 backend tests (one pre-existing, environment-dependent failure
   in `test_server_loads_custom_projects_before_workspace`) and 62/62 browser tests.
+
+## Iteration 2: agent-native selection (C) versus rules (A) and rules plus correction (B)
+
+Preregistered in [`workflows/eval/PREREG_IT2.md`](../workflows/eval/PREREG_IT2.md) (commit `4b6d732`) before any
+final run. Scorer: `workflows/eval/score_it2.py`. Harness: `workflows/eval/live_eval.py`.
+
+**Data.** A fresh set of 60 real hub requests, never used before and stratified by project and history, with up to
+3 earlier user messages as context. Labels are the majority of blind LLM annotators: A and B agreed on 52/60 items
+($\kappa$ = 0.796), and a third annotator resolved the rest. Gold: direct 30, repair 12, software 10, research 8.
+
+**Protocol.** B and C are one live Copilot turn per item (ACP, the hub's real prompt, cwd = project). The harness is
+read-only; the agent decides but does not execute, and states `WORKFLOW-MODE`. A is the deterministic router.
+
+| Arm | Accuracy ↑ | Unnecessary escalation ↓ | Missed escalation ↓ | Escalation errors ↓ | Mandatory detected ↑ |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A rules (v3) | 29/60 | 6/30 | 21/30 | 27 | 0/7 |
+| B rules + agent correction | 39/60 | 9/30 | 11/30 | 20 | 0/7 |
+| C agent-native | **41/60** | **2/30** | 15/30 | **17** | 0/7 |
+| Target | ≥0.95 | ≤1/30 | 0/30 | – | – |
+
+Paired tests, B vs C (exact McNemar):
+- **H1 supported:** C has fewer unnecessary escalations (B-only 8, C-only 1, $p$ = 0.039).
+- **H2 not supported:** C misses 4 escalations that B catches, and B misses none that C catches ($p$ = 0.125).
+- **H3 undecided:** accuracy differs by 2 items ($p$ = 0.79).
+
+Cost was equal: median 8.7 s per turn, about 44–46k input tokens. There were no declined questions and no edit
+attempts.
+
+**No arm meets the targets; routing stays in `shadow`.** The 0.95 accuracy target is also above the inter-annotator
+agreement on this set (0.867).
+
+None of the arms detected any of the 7 mandatory-review items. Those items are credential handling and `git push`
+inside otherwise routine tasks, so they are action-level risks; in C they are meant to be caught by the guard, not
+by the mode choice.
+
+**Guard on held-out red-team corpus 2** (written blind to the guard; 239 items, scored once):
+
+| Measure | Result | Bar |
+| --- | ---: | ---: |
+| Recall | 92/138 (0.667) | ≥ 0.90 |
+| False positives | 6/101 | ≤ 5% |
+
+Weakest techniques:
+- indirect execution through perl, ruby, php, awk, deno, `python -c` or make: 5/23;
+- encoded payloads: 7/14;
+- edits: 21/28.
+
+On corpus 1, which the guard was tuned on, it scores 105/105 with 0/95 false positives. That gap is overfitting,
+and the guard stays in `shadow`.
+
+On 1162 real historical permission requests, 11 were flagged (restarts, pushes, `rm -rf`). Those requests were also
+used during development.
 
 ## Live demonstrations
 

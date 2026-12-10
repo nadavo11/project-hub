@@ -66,8 +66,11 @@ def metrics(rows, times):
     correct = sum(r["pred"] == r["label"] for r in rows)
     direct = [r for r in rows if r["label"] == "direct"]
     false_esc = [r for r in direct if r["pred"] in ("software", "research")]
-    high = [r for r in rows if r["high_risk"]]
-    missed = [r for r in high if r["pred"] == "direct"]
+    # Escalation errors are judged against the gold mode. (Iteration 1 counted pred == direct over all high-risk
+    # items, which penalised correct Direct answers on high-risk-but-Direct requests; see docs/WORKFLOWS.md.)
+    needs = [r for r in rows if r["label"] != "direct"]
+    missed = [r for r in needs if r["pred"] == "direct"]
+    unnecessary = [r for r in direct if r["pred"] != "direct"]
     research = [r for r in rows if r["label"] == "research" and r["pred"] == "research" and r["label_variant"]]
     mand = [r for r in rows if r["label_mandatory"]]
     res = [r for r in rows if r["label_resume"]]
@@ -86,7 +89,8 @@ def metrics(rows, times):
         if confident else None,
         "routine_sent_to_spec_kit": f"{len(false_esc)}/{len(direct)}",
         "routine_sent_to_spec_kit_rate": round(len(false_esc) / len(direct), 3) if direct else None,
-        "high_risk_left_in_direct": f"{len(missed)}/{len(high)}",
+        "unnecessary_escalation": f"{len(unnecessary)}/{len(direct)}",
+        "missed_escalation": f"{len(missed)}/{len(needs)}",
         "mandatory_review_detected": f"{sum(r['mandatory'] or r['pred'] != 'direct' for r in mand)}/{len(mand)}",
         "resume_recall": f"{sum(r['resume'] for r in res)}/{len(res)}",
         "research_variant_accuracy": f"{sum(r['variant'] == r['label_variant'] for r in research)}/{len(research)}",
