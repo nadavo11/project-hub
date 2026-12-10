@@ -1,6 +1,6 @@
 ---
 name: visual-communication
-description: Visual judgment and production for research communication. Use whenever a diagram, figure, chart, mathematical illustration, animation, teaser, project thumbnail or interactive demo would explain something better than text: explaining a paper, mechanism, pipeline, transformation or temporal process; presenting results or failures; introducing a project; or when asked to draw, plot, illustrate, animate or visualise. Chooses the cheapest sufficient backend (rich blocks, Mermaid, SVG primitives, matplotlib, animation, Manim, interactive HTML) and mode (QUICK, POLISHED, SHOWCASE), with render, inspect and refine checks and scientific-integrity rules.
+description: Visual judgment and production for research communication. Use whenever a diagram, figure, chart, mathematical illustration, animation, teaser, project thumbnail or interactive demo would explain something better than text: explaining a paper, mechanism, pipeline, transformation or temporal process; presenting results or failures; introducing a project; or when asked to draw, plot, illustrate, animate or visualise. Chooses the cheapest sufficient backend (rich blocks, Mermaid, SVG primitives, matplotlib, animation, Manim, interactive HTML, and seven illustration styles — flat vector, editorial, blueprint, isometric, overlay sheets, geometric/Bauhaus, soft 3D) and mode (QUICK, POLISHED, SHOWCASE), with render, inspect and refine checks and scientific-integrity rules.
 ---
 
 # Visual communication
@@ -39,8 +39,28 @@ No spec, plan file, Log node or sub-agent for QUICK. POLISHED uses a sub-agent o
 | Parameter intuition (one slider) | `demo` rich block | QUICK |
 | Explorable demo over real data | self-contained HTML (`templates/explorer.html`) shown via `artifact` | POLISHED/SHOWCASE |
 | Feature matches, masks, overlays, poses, maps | `correspondences`, `overlay`, `compare`, `scene3d`, `map` blocks | QUICK |
+| Illustration: cover, report header, engineering sheet, layer build-up, exact geometry poster, diorama | `components/vc_illustrate.py` + one of 7 vendored raster styles (§3a) | POLISHED/SHOWCASE |
 
 Details, rejected tools and licences: `backends/README.md`, `references/adoption-matrix.md`.
+
+### 3a. Illustration styles (raster, numpy + Pillow, CPU)
+
+Seven styles from Claude Drawing (MIT, vendored in `backends/illustration/`), each with a research preset
+(no folds, stains, grime or heavy grain; one accent = `intervene`) and a worked example on real hub material:
+
+| Style | Research job | Example |
+|---|---|---|
+| **Blueprint** | engineering drawing with real dimensions, scale bar, redline on the error/change | `examples/illustration/blueprint-flat-port/` |
+| **Overlay sheets** | how a representation is built from layers (one ink per layer), laid down stage by stage | `examples/illustration/overlay-hsa-layers/` |
+| **Geometric (Bauhaus)** | exact, to-scale geometric explanation of one operation on a module grid | `examples/illustration/geometric-householder/` |
+| **Isometric 2.5D** | problem setting as a diorama: sensor, frustum, ground texture, data cards | `examples/illustration/isometric-drone-ortho/` |
+| **Flat vector** | project thumbnail/cover traced from the project's real layout | `examples/illustration/flatvector-agentic-localization/` |
+| **Editorial** | report header whose metaphor matches the real mechanism | `examples/illustration/editorial-research-radar/` |
+| **Soft 3D** | teaser/cover with few big soft objects encoding a real quantity | `examples/illustration/soft3d-softcache-cover/` |
+
+Start from the matching example's `make_*.py` and `STYLE.md` (preset parameters, API, failure checklist);
+routing and shared rules: `backends/illustration/README.md`. Illustrations never replace a plot or method
+figure for results; anything schematic carries `vi.badge(..., "illustrative · …")`.
 
 ## 4. Non-negotiable integrity rules
 

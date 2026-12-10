@@ -14,6 +14,7 @@ Full survey with licences and evidence: `../references/adoption-matrix.md`.
 | **Manim** (isolated env) | equation-centric transformations and 3B1B-style geometry | MP4 | medium | See `manim.md`. LaTeX comes through MathJax because no TeX is installed. |
 | **Self-contained HTML** (`templates/explorer.html`) | explorable demos over real data | one `.html`, shown with the `artifact` block | medium | No network in the sandbox: inline the data and images. Keep it ≤ 2 MB. |
 | **three.js / existing viewers** | 3-D scenes, point clouds, poses | `scene3d` block or HTML | medium | Reuse `scene3d` before writing three.js. |
+| **Illustration engines** (`illustration/`, via `components/vc_illustrate.py`) | covers, report headers, engineering sheets, layer build-ups, geometric posters, dioramas | PNG + `@1100`/`@400` previews + staged GIF/MP4 | 1–100 s CPU | Seven vendored Claude Drawing styles with research presets. See `illustration/README.md`. |
 
 ## Rejected or deferred
 

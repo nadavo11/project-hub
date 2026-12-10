@@ -1,4 +1,4 @@
-# Examples: six pilots on real project material
+# Examples: six pilots and seven illustration styles on real project material
 
 Each pilot is a real deliverable built with this skill. Every script regenerates its outputs, and every number is
 read from the named source. Set up the environment first with `tools/setup.sh`. Then run each script from its
@@ -14,6 +14,21 @@ directory with `PY=~/.cache/projecthub-visual/venv/bin/python`.
 | F: Chat answers ± visual-judgment pointer | QUICK | `protocol_before.md` | `protocol_after.md` | 5 questions × 2 agents | see [results.md](pilot-f-chat/results.md) |
 
 The independent before/after critique, with scores and defects, is in [REVIEW.md](REVIEW.md).
+
+## Illustration styles (`illustration/`)
+
+One worked example per vendored Claude Drawing style (`backends/illustration/`), each with `make_*.py` (seeded),
+PNG + `@1100`/`@400` previews, a staged GIF + MP4 and a `STYLE.md` (research preset, API, failure checklist).
+
+| Style | Example | Subject | What is real |
+|---|---|---|---|
+| Blueprint | [flat_port_blueprint.png](illustration/blueprint-flat-port/flat_port_blueprint.png) | flat-port refraction, Section A-A | all dimensions and errors computed (Snell, n = 1.333); housing illustrative |
+| Overlay sheets | [hsa_overlay_sheets.png](illustration/overlay-hsa-layers/hsa_overlay_sheets.png) | HSA estrel-2025 map as five sheets | real v003 polygons and counts (asserted against map stats) |
+| Geometric | [householder_geometric.png](illustration/geometric-householder/householder_geometric.png) | Householder reflection of x = (3, 4) | exact geometry, to scale |
+| Isometric | [drone_ortho_isometric.png](illustration/isometric-drone-ortho/drone_ortho_isometric.png) | aerial cross-view localization | real orthophoto, GT pose/footprint, frame 887; drone icon size illustrative |
+| Flat vector | [agentic_localization_flat.png](illustration/flatvector-agentic-localization/agentic_localization_flat.png) | Agentic Localization cover | layout traced from the 2025 orthophoto; pin illustrative |
+| Editorial | [research_radar_editorial.png](illustration/editorial-research-radar/research_radar_editorial.png) | Research Radar header | providers, 25-paper cap, 6 roles read from code; paper sheets illustrative |
+| Soft 3D | [softcache_soft3d_cover.png](illustration/soft3d-softcache-cover/softcache_soft3d_cover.png) | SoftCache cover | schedule from real `decide()` rule on a toy signal; speedups reported |
 
 ## Integrity notes
 - **B:** The speedups (3.5–6.9×) are values *reported* by the paper, not measured here. The step schedule comes from

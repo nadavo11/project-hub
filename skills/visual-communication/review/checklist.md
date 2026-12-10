@@ -40,3 +40,11 @@ Further failures found by the independent review (`examples/REVIEW.md`):
 - a 300-line correspondence "mat";
 - labels colliding only at some animation frames (check the whole sweep, not one keyframe);
 - unstated geometry conventions (where Z is measured from).
+
+Illustration styles (`backends/illustration/`), found while building `examples/illustration/`:
+- ageing effects left on (folds, stains, grime, tack holes, heavy grain, mis-registration): switch them off in a subclass;
+- GIF quantisation turning a thin accent (blueprint redline) grey: reserve palette entries for the accent;
+- stacked translucent sheets going grey: keep frost ≤ 0.01 and ≤ 5 sheets;
+- engine fonts missing glyphs (‖, ⊥, lower case in the blueprint stroke font): draw them, never let them fall back silently;
+- a stylised element read as data (an "answer" pin, a drone icon's size): say so in the badge;
+- card leader lines crossing the subject; labels crossing routes or mirror lines (test label boxes against geometry).

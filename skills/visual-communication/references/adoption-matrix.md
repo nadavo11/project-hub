@@ -16,7 +16,7 @@ Decision key: **REUSE** = use as-is · **ADAPT** = take ideas/code with attribut
 
 | Tool | Verified license | Last push | Stars | What it actually does | Footprint under our constraints | Decision | Reason |
 |---|---|---|---|---|---|---|---|
-| [cloveric/claude-drawing-skill](https://github.com/cloveric/claude-drawing-skill) | MIT | 2026-11-08 | ~10² (618) | Procedural illustration skill: 83 painterly styles drawn with numpy + Pillow on CPU; stage snapshots → draw-on GIFs | Pure Python/Pillow; runs, but its output is illustration, not scientific figures | **ADAPT** (workflow + checklists only) | Its process (composition plan, render→inspect→critique→refine, per-style failure tables, staged GIFs) transfers; its art styles mostly do not. See next section |
+| [cloveric/claude-drawing-skill](https://github.com/cloveric/claude-drawing-skill) | MIT | 2026-11-08 | ~10² (618) | Procedural illustration skill: 83 painterly styles drawn with numpy + Pillow on CPU; stage snapshots → draw-on GIFs | Pure Python/Pillow; runs on CPU (1–100 s per image) | **REUSE** (7 engines vendored) + **ADAPT** (workflow + checklists) | Seven engines (flat vector, editorial, blueprint, isometric, overlay, Bauhaus, soft 3D) vendored unmodified at `6af36dc` in `backends/illustration/` with research presets; process transfers too; the other 76 styles do not. See next section |
 | [plbbl/academic-diagram-skill](https://github.com/plbbl/academic-diagram-skill) | NOASSERTION (MIT for original instructions only; LICENSE explicitly excludes third-party `references/`) | 2026-09-05 | ~10¹ (42) | Compact skill for editable academic architecture diagrams with 30 attributed paper-figure references | Text only | **REFERENCE** | Useful taxonomy; reference figures are third-party and not relicensed — never copy them |
 | [SocraLee/auto-figures](https://github.com/SocraLee/auto-figures) | none (API `license: null`; no license file found) | 2026-03-14 | ~10⁰ (1) | Python figure-automation experiment | Python | **REFERENCE** | No license → all rights reserved; read only |
 | [google-research/papervizagent](https://github.com/google-research/papervizagent) (PaperBanana) | Apache-2.0 | 2026-02-27 | ~10² (619) | Multi-agent pipeline: retriever (reference examples) → planner (description) → stylist (style refinement) → visualizer (diagram image or matplotlib code) → critic | Depends on hosted models | **ADAPT** (agent roles) | We mirror the roles inside one agent loop with local rendering; no hosted-model dependency |
@@ -45,8 +45,11 @@ Decision key: **REUSE** = use as-is · **ADAPT** = take ideas/code with attribut
 ## What we salvage from Claude Drawing
 
 Upstream: [SKILL.md](https://github.com/cloveric/claude-drawing-skill/blob/main/SKILL.md)
-(MIT, written in Chinese; line numbers as of 2026-12-10). We adapt *process*, not
-painting code or artwork.
+(MIT, written in Chinese; line numbers as of 2026-12-10). We adapt its *process* (below) and
+**reuse seven of its engines** — flat vector, editorial, blueprint, isometric, overlay sheets,
+geometric (Bauhaus) and soft 3D — vendored unmodified in `backends/illustration/lib/` and driven
+through `components/vc_illustrate.py` with research presets (no ageing artefacts, semantic palette,
+one accent). Worked examples on hub material: `examples/illustration/`. No upstream artwork is copied.
 
 1. **Composition planning before drawing** — §一 "流程", step 1
    ([L190–197](https://github.com/cloveric/claude-drawing-skill/blob/main/SKILL.md?plain=1#L190-L197)):
