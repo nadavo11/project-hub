@@ -155,6 +155,7 @@ class Decision:
     linked_software: bool = False
     spec: str = ""                # active spec/protocol directory (relative to the project), when bound
     requested: str = "auto"
+    advisory: dict = field(default_factory=dict)   # agent-native mode: the rule router's suggestion (not shown to the agent)
 
     @property
     def label(self):
@@ -462,6 +463,46 @@ def guidance(decision, project_dir=None, hub=ROOT):
     linked = ("Substantial implementation component: keep ONE research protocol; add a linked software spec only for "
               "that component.\n" if decision.linked_software else "")
     return f"{head}\n{body}{linked}{spec_line}{bind}{escalate}\n"
+
+
+AGENT_MODES = {
+    "repair": "REPAIR: reproduce → diagnose the root cause → repair → verify with a regression check.",
+    "software": "SOFTWARE: vanilla Spec Kit, proportionate: `/speckit-specify` → `/speckit-plan` → `/speckit-tasks` → "
+                "`/speckit-implement` (skip stages that add nothing).",
+    "research": "RESEARCH: exploratory = objective, budget, configuration, observations (`/speckit-research-explore`); "
+                "confirmatory = prespecified protocol with baselines, metrics and falsification criteria and an "
+                "independent review before expensive runs (`/speckit-research-*`).",
+}
+
+
+def agent_guidance(state=None, project_dir=None, hub=ROOT):
+    """Architecture C: the agent selects its own workflow, Direct first. No rule-router verdict is shown."""
+    state = state if isinstance(state, dict) and state.get("mode") in MODES else None
+    current = ""
+    if state:
+        current = (f"This thread's active workflow: {LABELS[state['mode']].upper()}"
+                   + (f" ({state.get('variant')})" if state.get("variant") else "")
+                   + (f", spec `{state['spec']}` (SPECIFY_FEATURE_DIRECTORY is set)" if state.get("spec") else "")
+                   + ". Continue it when this request is part of it (no marker needed); a small self-contained request "
+                   "can be done directly.\n")
+    has_kit = bool(project_dir) and (Path(project_dir) / ".specify").is_dir()
+    kit = "" if has_kit else (f" Spec Kit is not initialised here: use the templates in `{Path(hub) / '.specify' / 'templates'}` "
+                              f"and `{Path(hub) / 'workflows' / 'speckit-research' / 'templates'}`.")
+    modes = "\n".join(f"- {text}" for text in AGENT_MODES.values())
+    return (f"WORKFLOW: YOU DECIDE (Direct by default)\n{current}"
+            "Work in DIRECT mode — execute, verify, report; no spec, plan or task files, no approval gates — unless the "
+            f"Minimum Sufficient Process policy (`{Path(hub) / POLICY}`) clearly requires more structure. Decide from the "
+            "request and the context you already have; do not spawn a classification agent. Escalate only when the extra "
+            "structure would change the outcome: an unnecessary spec costs the operator time and is not a safeguard. "
+            "If you escalate, put `WORKFLOW-MODE: <repair|software|research> — <reason>` on its own line in your reply "
+            "and follow that mode:\n"
+            f"{modes}\n"
+            "New spec/protocol directories go under `specs/` with a timestamp prefix; put `WORKFLOW-SPEC: <dir>` on its own "
+            f"line so the hub binds it to this thread; run Spec Kit scripts with SPECIFY_FEATURE_NO_PERSIST=1.{kit}\n"
+            "Consequential actions (destructive deletes, git push or history rewrites, schema/migration or public API "
+            "changes, security exposure, credentials, service control, opaque execution) are checked by the hub when you "
+            "run them and may need the operator's approval whatever the workflow; if one is refused, ask instead of "
+            "working around it.\n")
 
 
 def main(argv=None):

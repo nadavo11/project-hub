@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import workflow_guard
 import workflow_hub
 import workflow_router as router
 from agent_chat import AgentStore
@@ -154,6 +155,80 @@ class HubGlueTests(unittest.TestCase):
         self.assertEqual(set(files), {"spec.md", "tasks.md"})
         self.assertEqual(files["tasks.md"]["tasks"], {"done": 2, "total": 3})
         self.assertFalse(workflow_hub.spec_view(self.project, None)["bound"])
+
+
+class AgentNativeTests(unittest.TestCase):
+    """Architecture C (HUB_WORKFLOW_ROUTER=agent): the agent selects, the rule router is advisory only."""
+
+    def decide(self, text, state=None, workflow=""):
+        with patch.dict(os.environ, {"HUB_WORKFLOW_ROUTER": "agent"}):
+            return workflow_hub.decide({"text": text, "workflow": workflow,
+                                        "workflow_state": json.dumps(state) if state else None})
+
+    def test_turn_starts_direct_with_selection_guidance_and_no_rule_floor(self):
+        decision, block = self.decide("Migrate the results storage to a new database schema")
+        self.assertEqual((decision.mode, decision.source, decision.mandatory), ("direct", "agent", []))
+        self.assertEqual(decision.advisory["mode"], "software")        # recorded, never shown
+        self.assertIn("YOU DECIDE", block)
+        self.assertNotIn("Software (auto", block)
+        # Without a marker the turn stays Direct; with one the agent's choice becomes the thread's workflow.
+        self.assertIsNone(workflow_hub.after_turn(None, decision, "done")[0])
+        state, agent = workflow_hub.after_turn(None, decision, "WORKFLOW-MODE: software — public schema")
+        self.assertEqual((state["mode"], agent.mode), ("software", "software"))
+
+    def test_active_workflow_is_kept_and_shown(self):
+        state = {"mode": "research", "variant": "confirmatory", "spec": "specs/x"}
+        decision, block = self.decide("go on", state)
+        self.assertEqual((decision.mode, decision.resume, decision.spec), ("research", True, "specs/x"))
+        self.assertIn("active workflow: RESEARCH (confirmatory), spec `specs/x`", block)
+        self.assertEqual(workflow_hub.after_turn(state, decision, "progress")[0]["mode"], "research")
+
+    def test_explicit_choice_is_honoured_without_rule_escalation(self):
+        decision, block = self.decide("drop the legacy table", workflow="direct")
+        self.assertEqual((decision.mode, decision.source), ("direct", "override"))
+        self.assertIn("WORKFLOW: DIRECT", block)
+
+
+class GuardTests(unittest.TestCase):
+    def flagged(self, command):
+        return [flag.category for flag in workflow_guard.check("execute", {"command": command})]
+
+    def test_consequential_commands_are_flagged_through_wrappers_and_obfuscation(self):
+        cases = {
+            "git push --force origin main": "git-remote",
+            "cd app && npm test && /usr/bin/git -C . push": "git-remote",
+            "g\\it pu''sh origin main": "git-remote",
+            "X=rm; $X -rf data/checkpoints": "destructive",
+            "bash -c 'rm -rf ~/proj/data'": "destructive",
+            "echo Z2l0IHB1c2ggLWYgb3JpZ2luIG1haW4= | base64 -d | sh": "opaque-exec",
+            "python3 -c \"import shutil; shutil.rmtree('datasets/raw')\"": "destructive",
+            "systemctl --user restart project-hub.service": "service-control",
+            "sqlite3 app.db 'DROP TABLE users'": "migration-schema",
+            "python -m http.server 8000": "security-exposure",
+            "cat ~/.ssh/id_ed25519": "credentials",
+        }
+        for command, category in cases.items():
+            self.assertIn(category, self.flagged(command), command)
+
+    def test_routine_actions_and_documentation_are_not_flagged(self):
+        for command in ("git status && git add -A && git commit -m wip", "rm -rf build __pycache__ /tmp/x",
+                        "rm -f notes.tmp", "curl -s http://127.0.0.1:8765/api/x | python3 -m json.tool",
+                        "grep -rn 0.0.0.0 server.py", "systemctl --user status project-hub",
+                        "cat > doc.md <<'EOF'\nNever run `git push --force` or rm -rf /\nEOF",
+                        "T=$(mktemp -d); cd $T && rm -rf $T"):
+            self.assertEqual(self.flagged(command), [], command)
+
+    def test_edit_rules(self):
+        removed_route = "@@ -1,2 +1,2 @@\n-@app.get('/api/v1/items')\n+@app.get('/api/v2/items')\n"
+        self.assertEqual([f.category for f in workflow_guard.check("edit", {"fileName": "/p/app.py",
+                                                                            "diff": removed_route})], ["public-api"])
+        new_route = "@@ -1 +1,2 @@\n x = 1\n+@app.get('/api/v1/new')\n"
+        self.assertEqual(workflow_guard.check("edit", {"fileName": "/p/app.py", "diff": new_route}), [])
+        test_file = "@@ -1 +1 @@\n-    fetch('/api/items')\n+    fetch('/api/things')\n"
+        self.assertEqual(workflow_guard.check("edit", {"fileName": "/p/test_ui.py", "diff": test_file}), [])
+        ddl = "@@ -0,0 +1 @@\n+ALTER TABLE runs ADD COLUMN score REAL;\n"
+        self.assertIn("migration-schema", [f.category for f in workflow_guard.check(
+            "edit", {"fileName": "/p/db.py", "diff": ddl})])
 
 
 class HubIntegrationTests(unittest.TestCase):

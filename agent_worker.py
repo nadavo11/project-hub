@@ -34,6 +34,7 @@ from agent_chat import (
 )
 from log import log_guide
 from projects import load_custom, project_context, project_directory
+import workflow_guard
 import workflow_hub
 
 
@@ -520,6 +521,7 @@ class AcpTurn:
         self.sub_results = set()
         self.compactions = 0
         self.cancelled = threading.Event()
+        self.guard_approved = set()  # guard categories the operator approved during this turn
 
     def warn(self, text):
         self.store.event(self.job, "session.warning", text)
@@ -792,22 +794,52 @@ class AcpTurn:
                          f"Copilot extension {name} was not started in hub threads (HUB_ACP_EXTENSIONS=deny).")
             option = pick("reject_once", "reject_always")
             return {"outcome": {"outcome": "selected", "optionId": option}} if option else {"outcome": {"outcome": "cancelled"}}
-        if self.store.settings(self.job["thread"])["permission"] != "ask":
+        guarded = self.guard(tool, base) if not extension else []
+        if not guarded and self.store.settings(self.job["thread"])["permission"] != "ask":
             return settle(pick("allow_once", "allow_always") or options[0]["optionId"], "policy", "approved")
+        card_options = options
+        if guarded or workflow_guard.flag() == "on":
+            # With the guard on nothing is approved "always": the host would stop asking (e.g. every later `git`
+            # command, including `git push`), so the guard would never see those actions.
+            card_options = [item for item in options if item["kind"] != "allow_always"] or options
         approval = self.store.create_approval(self.job, "permission", call_id, {
-            "toolCall": {"toolCallId": call_id, "title": title, "kind": base["kind"],
-                         "status": tool.get("status") or "pending", "rawInput": raw_input},
-            "options": options})
+            "toolCall": {"toolCallId": call_id,
+                         "title": workflow_guard.card_title(guarded, title) if guarded else title,
+                         "kind": base["kind"], "status": tool.get("status") or "pending", "rawInput": raw_input},
+            "options": card_options, **({"guard": base["guard"]} if guarded else {})})
         base["approval"] = approval["id"]
         self.store.record(self.job, "permission", call_id, text=title, status="pending", agent=agent, data=base)
         state, answer = self.wait_approval(approval["id"])
         if state == "answered" and isinstance(answer, dict) and answer.get("option_id"):
             option = answer["option_id"]
             kind = next((item["kind"] for item in options if item["optionId"] == option), "")
+            if kind.startswith("allow"):
+                self.guard_approved.update(flag.category for flag in guarded)
             return settle(option, "user", "approved" if kind.startswith("allow") else "rejected")
         if state == "expired":
             return settle(pick("reject_once", "reject_always"), "timeout", "expired")
         return settle(None, "user" if state == "answered" else "cancel", "cancelled")
+
+    def guard(self, tool, base):
+        """HUB_WORKFLOW_GUARD: flags for a consequential action that still needs the operator (empty otherwise).
+
+        Checks the full raw input (not the truncated copy shown in the UI), independent of the routed workflow.
+        Shadow mode only records the verdict on the permission event."""
+        mode = workflow_guard.flag()
+        if mode == "off":
+            return []
+        try:
+            flags = workflow_guard.check(base["kind"], tool.get("rawInput"),
+                                         project_directory(self.job.get("project", "")) or None)
+        except Exception as exc:  # a guard bug must not break a turn; fail closed only when enforcing
+            self.warn(f"Action guard failed: {exc}")
+            flags = [workflow_guard.Flag("guard-error", str(exc)[:200])] if mode == "on" else []
+        if not flags:
+            return []
+        pending = [flag for flag in flags if flag.category not in self.guard_approved]
+        base["guard"] = {"mode": mode, "flags": [flag.to_dict() for flag in flags],
+                         "enforced": mode == "on" and bool(pending)}
+        return pending if mode == "on" else []
 
     def on_question(self, params):
         if params.get("mode", "form") != "form":

@@ -1587,7 +1587,13 @@ const hubAgents = (() => {
                 });
                 case 'thought': return cached(`thought:${item.event.id}`, String(item.event.updated), () => thoughtNode(item.event));
                 case 'plan': return cached(`plan:${context.job}`, `${item.event.id}|${item.event.updated}`, () => planNode(item.event));
-                case 'permission': return cached(`perm:${item.event.id}`, `${item.event.status}|${item.event.updated}`, () => lineNode('shield', `Permission ${item.event.status || 'requested'}`, item.event.text || item.event.data?.title || '', item.event));
+                case 'permission': return cached(`perm:${item.event.id}`, `${item.event.status}|${item.event.updated}`, () => {
+                    const guard = item.event.data?.guard;
+                    const cats = guard ? `Guard (${guard.flags.map(flag => flag.category).join(', ')}${guard.enforced ? '' : `, ${guard.mode}`}): ` : '';
+                    const row = lineNode('shield', `${cats}Permission ${item.event.status || 'requested'}`, item.event.text || item.event.data?.title || '', item.event);
+                    if (guard) { row.classList.add('tl-guard'); row.title += `\n${guard.flags.map(flag => `${flag.category}: ${flag.reason}`).join('\n')}`; }
+                    return row;
+                });
                 case 'workflow': return cached(`wf:${item.event.id}`, String(item.event.updated), () => workflowLine(item.event));
                 case 'question': return cached(`q:${item.event.id}`, `${item.event.status}|${item.event.updated}`, () => questionLine(item.event));
                 case 'compaction': return cached(`c:${item.event.id}`, `${item.event.status}|${item.event.updated}`, () => lineNode('compact', item.event.status === 'running' ? 'Compacting context…' : item.event.status === 'failed' ? 'Context compaction failed' : 'Compacted context', '', item.event));
@@ -1645,7 +1651,7 @@ const hubAgents = (() => {
             row.title = `${hubChatKit.clock(event.created)} · ${event.kind}${detail ? `\n${detail}` : ''}`;
             return row;
         }
-        const WORKFLOW_SOURCES = { auto: 'auto-routed', override: 'your choice', resume: 'resumed', command: 'command', escalation: 'escalated', agent: 'agent' };
+        const WORKFLOW_SOURCES = { auto: 'auto-routed', override: 'your choice', resume: 'resumed', command: 'command', escalation: 'escalated', agent: 'agent decides' };
         function workflowLine(event) {
             const data = event.data || {};
             const agent = data.agent;
@@ -1654,6 +1660,7 @@ const hubAgents = (() => {
             if (data.mandatory?.length) parts.push(`mandatory: ${data.mandatory.join(', ')}`);
             if (data.spec || data.resume) parts.push(`spec ${(data.spec || '').split('/').pop()}`);
             if (!data.injected && data.flag === 'shadow') parts.push('shadow');
+            if (data.flag === 'agent' && !agent && data.advisory?.mode && data.advisory.mode !== data.mode) parts.push(`rules suggested ${data.advisory.mode}`);
             const row = lineNode('flow', `Workflow: ${label}`, parts.filter(Boolean).join(' · '), event);
             row.classList.add('tl-workflow');
             row.dataset.mode = (agent || data).mode || '';

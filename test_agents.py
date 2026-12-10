@@ -1001,6 +1001,11 @@ def prompt(ident, params):
         chunk(sid, "still working")
         if cancel.wait(30):
             stop = "cancelled"
+    elif "GUARDTEST" in text:
+        shell_tool(sid, "g1", "cd repo && git push --force origin main")
+        shell_tool(sid, "g2", "git push origin main")
+        shell_tool(sid, "g3", "ls -la")
+        chunk(sid, "pushed")
     elif "QUESTION" in text:
         answer = ask("elicitation/create", {"sessionId": sid, "mode": "form", "message": "Pick a colour",
                                             "requestedSchema": {"type": "object", "required": ["colour"],
@@ -1366,6 +1371,29 @@ class AcpTransportTests(unittest.TestCase):
         self.assertEqual((permission["status"], permission["data"]["by"], permission["data"]["decision"]),
                          ("expired", "timeout", "reject_once"))
         self.assertEqual(self.entries()[-1].get("method") or "", "")  # last log entry is the tool permission result
+
+    def test_guard_requires_approval_for_consequential_actions_even_under_allow_all(self):
+        with patch.dict(os.environ, {"HUB_WORKFLOW_GUARD": "on"}):
+            job, runner = self.turn("GUARDTEST", "g1", background=True)
+            approval = self.wait_approval()
+            call = approval["request"]["toolCall"]
+            self.assertEqual(call["toolCallId"], "g1")
+            self.assertTrue(call["title"].startswith("Guard (git-remote)"))
+            self.assertNotIn("allow_always", [option["optionId"] for option in approval["request"]["options"]])
+            self.store.answer_approval(self.thread["id"], approval["id"], {"option_id": "allow_once"})
+            runner.join(20)
+        perms = {e["call_id"]: e for e in self.events("permission") if e["job"] == job["id"]}
+        self.assertEqual((perms["g1"]["data"]["by"], perms["g1"]["data"]["guard"]["enforced"]), ("user", True))
+        # The operator approved git-remote for this turn: the second push is not asked again; `ls` is routine.
+        self.assertEqual(perms["g2"]["data"]["by"], "policy")
+        self.assertEqual(perms["g3"]["data"]["by"], "policy")
+        self.assertNotIn("guard", perms["g3"]["data"])
+        with patch.dict(os.environ, {"HUB_WORKFLOW_GUARD": "shadow"}):
+            job = self.turn("GUARDTEST", "g2")
+        perms = {e["call_id"]: e for e in self.events("permission") if e["job"] == job["id"]}
+        self.assertEqual(perms["g1"]["data"]["by"], "policy")
+        self.assertEqual(perms["g1"]["data"]["guard"]["flags"][0]["category"], "git-remote")
+        self.assertFalse(perms["g1"]["data"]["guard"]["enforced"])
 
     def test_question_elicitation_round_trip(self):
         job, runner = self.turn("QUESTION time", "n1", background=True)

@@ -8,6 +8,9 @@ HUB_WORKFLOW_ROUTER:
   shadow  (default) record and show the automatic decision; inject guidance only for an explicit user choice
           or a speckit-* command
   on      inject the guidance block for every routed turn
+  agent   architecture C: the agent selects its own workflow (Direct first) from a short policy block; the rule
+          router still runs but is advisory only (recorded, never shown to the agent, never a floor). Explicit user
+          choices and speckit-* commands behave as in "on". Action safety comes from workflow_guard, not routing.
 """
 import json
 import os
@@ -17,7 +20,7 @@ from pathlib import Path
 
 import workflow_router as router
 
-FLAGS = ("off", "shadow", "on")
+FLAGS = ("off", "shadow", "on", "agent")
 CHOICES = ("", "direct", "repair", "software", "research", "research:exploratory", "research:confirmatory")
 SPEC_FILES = ("spec.md", "plan.md", "tasks.md", "exploration.md", "assessment.md", "protocol.md", "review.md",
               "pilot.md", "results.md", "decision.md", "research.md", "data-model.md", "quickstart.md")
@@ -61,10 +64,37 @@ def decide(job, project_dir=None, attachments=None):
     roots = [path for path in (attachments, project_dir) if path]
     decision = router.route(router.expand_attachments(text, roots=roots), mode, state, (state or {}).get("spec", ""),
                             command=command, variant=variant)
+    if current == "agent":
+        return agent_decision(decision, state, mode, variant, project_dir)
     explicit = decision.source in ("override", "escalation") or (command or "").startswith("speckit-")
     inject = current == "on" or (explicit and decision.source != "command")
     block = router.guidance(decision, project_dir) if inject and decision.source != "command" else ""
     return decision, block
+
+
+def agent_decision(advisory, state, mode, variant, project_dir):
+    """Architecture C. The turn starts in the thread's workflow (or Direct); the agent's marker decides the rest."""
+    if advisory.source == "command":
+        return advisory, ""
+    if mode != "auto":
+        # An explicit choice is honoured without the rule router's mandatory-review escalation (the guard covers
+        # consequential actions); the agent may still escalate it.
+        chosen = router.Decision(mode, variant if mode == "research" else "", source="override",
+                                 reasons=["selected by the user"], spec=(state or {}).get("spec", ""), requested=mode)
+        if mode == "research" and not chosen.variant:
+            chosen.variant = advisory.variant or "exploratory"
+        chosen.advisory = _advice(advisory)
+        return chosen, router.guidance(chosen, project_dir)
+    base = router.Decision(state["mode"] if state else "direct", (state or {}).get("variant", ""),
+                           source="agent", resume=bool(state), confidence="medium",
+                           reasons=["agent selects the workflow" + (" — thread workflow kept" if state else "")],
+                           spec=(state or {}).get("spec", ""), requested="auto")
+    base.advisory = _advice(advisory)
+    return base, router.agent_guidance(state, project_dir)
+
+
+def _advice(decision):
+    return {key: getattr(decision, key) for key in ("mode", "variant", "source", "confidence", "mandatory", "reasons")}
 
 
 def event_data(decision, injected):

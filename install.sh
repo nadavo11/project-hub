@@ -6,12 +6,14 @@
 #   ./install.sh --lan           listen on all interfaces (no authentication on the workspace!)
 #   ./install.sh --no-start      write units without starting them
 #   ./install.sh --agents --no-skill   do not link the projecthub-presentation / hub-workflow skills into ~/.copilot/skills
-#   ./install.sh --workflow=off|shadow|on   adaptive workflow router (default shadow: record routing, inject nothing)
+#   ./install.sh --workflow=off|shadow|on|agent   workflow selection (default shadow: record routing, inject nothing;
+#                                agent: the agent picks its own workflow, Direct first)
+#   ./install.sh --guard=off|shadow|on   action guardrails (default shadow: record flagged actions, never block)
 #   ./install.sh --governance    also link the Minimum Sufficient Process policy into ~/.copilot/instructions
 #                                (applies to every Copilot session on this account, independent of the hub flag)
 set -euo pipefail
 
-agents=0 host=127.0.0.1 start=1 backend=copilot skill=1 workflow=shadow governance=0
+agents=0 host=127.0.0.1 start=1 backend=copilot skill=1 workflow=shadow guard=shadow governance=0
 for arg in "$@"; do
   case "$arg" in
     --agents) agents=1 ;;
@@ -23,9 +25,10 @@ for arg in "$@"; do
     --lan) host=0.0.0.0 ;;
     --no-start) start=0 ;;
     --no-skill) skill=0 ;;
-    --workflow=off|--workflow=shadow|--workflow=on) workflow=${arg#--workflow=} ;;
+    --workflow=off|--workflow=shadow|--workflow=on|--workflow=agent) workflow=${arg#--workflow=} ;;
+    --guard=off|--guard=shadow|--guard=on) guard=${arg#--guard=} ;;
     --governance) governance=1 ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -60,7 +63,7 @@ command -v systemctl >/dev/null \
 units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 mkdir -p "$units" "$dir/logs"
 render() {
-  sed -e "s|@PROJECT_DIR@|$dir|g" -e "s|@HOME@|$HOME|g" -e "s|@HOST@|$host|g" -e "s|@BACKEND@|$backend|g" -e "s|@WORKFLOW@|$workflow|g" \
+  sed -e "s|@PROJECT_DIR@|$dir|g" -e "s|@HOME@|$HOME|g" -e "s|@HOST@|$host|g" -e "s|@BACKEND@|$backend|g" -e "s|@WORKFLOW@|$workflow|g" -e "s|@GUARD@|$guard|g" \
     "$dir/systemd/$1.service.in" > "$units/$1.service.tmp"
   rm -f "$units/$1.service"; mv "$units/$1.service.tmp" "$units/$1.service"
 }

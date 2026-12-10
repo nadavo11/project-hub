@@ -15,6 +15,7 @@ UMask=0077
 Environment=PROJECT_HUB_HOST=@HOST@
 Environment=HUB_AGENT_BACKEND=@BACKEND@
 Environment=HUB_WORKFLOW_ROUTER=@WORKFLOW@
+Environment=HUB_WORKFLOW_GUARD=@GUARD@
 
 [Install]
 WantedBy=default.target
