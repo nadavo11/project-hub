@@ -2,10 +2,11 @@
 // Specs are validated against rich-schema.json (shared with rich_components.py); renderers build DOM only (no innerHTML).
 const hubRich = (() => {
     'use strict';
-    const TYPES = ['chart', 'table', 'metrics', 'images', 'compare', 'overlay', 'sources', 'links', 'artifact', 'callout'];
-    const LABELS = { chart: 'chart', table: 'table', metrics: 'metrics', images: 'images', compare: 'comparison', overlay: 'overlay', sources: 'sources', links: 'links', artifact: 'artifact', callout: 'callout', mermaid: 'diagram' };
+    const TYPES = ['chart', 'table', 'metrics', 'images', 'compare', 'overlay', 'sources', 'links', 'artifact', 'callout', 'tabs', 'details', 'figure', 'demo', 'correspondences'];
+    const LABELS = { chart: 'chart', table: 'table', metrics: 'metrics', images: 'images', compare: 'comparison', overlay: 'overlay', sources: 'sources', links: 'links', artifact: 'artifact', callout: 'callout', tabs: 'tabs', details: 'details', figure: 'figure', demo: 'interactive demo', correspondences: 'correspondences', mermaid: 'diagram' };
     const BASE = new URL('.', document.currentScript?.src || location.href).href;
     const MAX_ERRORS = 20;
+    const MAX_DEPTH = 3;
     const PALETTE = ['#8fb3ff', '#7fdfd2', '#f3cf86', '#ff9e8a', '#c7a6ff', '#8ec7a8', '#ff9ec4', '#6fc8ff', '#d9e27a', '#adb6ce'];
     const ROUTE = /^#(log|chat|issues|notes|tasks|projects)(\/[\w.-]+)*$/;
 
@@ -49,7 +50,21 @@ const hubRich = (() => {
         return typeName(v) === kind;
     }
     const join = (path, key) => (path ? `${path}.${key}` : String(key));
-    function makeValidator(root) {
+    // Fenced blocks in markdown, split exactly like markdown.js / rich_components.fences: [{info, body, closed}].
+    function fences(text) {
+        const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
+        const out = [];
+        for (let i = 0; i < lines.length; i++) {
+            if (!/^```/.test(lines[i])) continue;
+            const info = (lines[i].slice(3).trim().split(/\s+/)[0] || '').toLowerCase();
+            const body = [];
+            i++;
+            while (i < lines.length && !/^```/.test(lines[i])) body.push(lines[i++]);
+            out.push({ info, body: body.join('\n'), closed: i < lines.length });
+        }
+        return out;
+    }
+    function makeValidator(root, depth = 0) {
         const errors = [];
         const err = (path, message) => errors.push(path ? `${path}: ${message}` : message);
         const resolve = node => {
@@ -82,6 +97,7 @@ const hubRich = (() => {
                 if (node.minLength !== undefined && value.length < node.minLength) err(path, node.minLength === 1 ? 'must not be empty' : `must be at least ${node.minLength} characters`);
                 if (node.maxLength !== undefined && value.length > node.maxLength) err(path, `must be at most ${node.maxLength} characters (got ${value.length})`);
                 if (node.pattern && !new RegExp(node.pattern).test(value)) err(path, 'must look like ' + (node.patternHint || node.pattern));
+                if (node.markdown) checkMarkdown(value, path);
             } else if (kind === 'number') {
                 if (node.minimum !== undefined && value < node.minimum) err(path, `must be >= ${node.minimum}`);
                 if (node.maximum !== undefined && value > node.maximum) err(path, `must be <= ${node.maximum}`);
@@ -109,6 +125,12 @@ const hubRich = (() => {
                 if (!present.length) err(path, 'provide one of: ' + group.join(', '));
                 else if (present.length > 1) err(path, `provide only one of: ${group.join(', ')} (got ${present.join(', ')})`);
             }
+            for (const group of node.atLeastOne || []) if (!group.some(has)) err(path, 'provide at least one of: ' + group.join(', '));
+            for (const group of node.together || []) {
+                const present = group.filter(has);
+                if (present.length && present.length < group.length) err(path, `provide ${group.join(' and ')} together (missing ${group.filter(k => !has(k)).join(', ')})`);
+            }
+            if (node.component) checkComponent(value, node.component, path, has);
             for (const group of node.atMostOne || []) {
                 const present = group.filter(has);
                 if (present.length > 1) err(path, `provide at most one of: ${group.join(', ')} (got ${present.join(', ')})`);
@@ -143,11 +165,37 @@ const hubRich = (() => {
                 }
             }
         }
+        // A nested block: {type, spec} validated as that component, or {type: "mermaid", source}.
+        function checkComponent(value, names, path, has) {
+            const kind = value[names.kind];
+            if (typeof kind !== 'string') return;
+            if (kind === 'mermaid') {
+                if (!has(names.source)) err(path, `missing required field "${names.source}" (mermaid blocks take the diagram text)`);
+                if (has(names.spec)) err(path, `"${names.spec}" is not used by mermaid blocks; give "${names.source}"`);
+                return;
+            }
+            if (has(names.source)) err(path, `"${names.source}" is only used by mermaid blocks; give "${names.spec}"`);
+            if (!has(names.spec)) err(path, `missing required field "${names.spec}"`);
+            else if (typeName(value[names.spec]) === 'object' && root.components[kind]) {
+                const spec = join(path, names.spec);
+                if (depth >= MAX_DEPTH) { err(spec, 'components are nested too deeply'); return; }
+                const inner = makeValidator(root, depth + 1);
+                inner.check(value[names.spec], root.components[kind], spec);
+                errors.push(...inner.errors);
+            }
+        }
+        function checkMarkdown(text, path) {
+            if (depth >= MAX_DEPTH) return;
+            fences(text).filter(f => Object.prototype.hasOwnProperty.call(root.components, f.info)).forEach((f, index) => {
+                if (!f.closed) err(path, `block ${index + 1} (${f.info}): fence is not closed`);
+                for (const message of validate(f.info, f.body, depth + 1) || []) err(path, `block ${index + 1} (${f.info}): ${message}`);
+            });
+        }
         return { errors, check };
     }
     // Validates one component; `spec` is the fence body (string) or a parsed object. Returns a list of error strings,
     // or null while the schema is still loading.
-    function validate(kind, spec) {
+    function validate(kind, spec, depth = 0) {
         if (!schema) return schemaError ? [`component schema unavailable (${schemaError.message})`] : null;
         if (!Object.prototype.hasOwnProperty.call(schema.components, kind)) return [`unknown component type "${kind}" (known: ${Object.keys(schema.components).join(', ')})`];
         if (typeof spec === 'string') {
@@ -156,7 +204,7 @@ const hubRich = (() => {
             if (!spec.trim()) return ['empty block: expected a JSON object'];
             try { spec = JSON.parse(spec); } catch (e) { return [`invalid JSON: ${e.message}`]; }
         }
-        const v = makeValidator(schema);
+        const v = makeValidator(schema, depth);
         if (typeName(spec) !== 'object') v.errors.push(`expected a JSON object, got ${typeName(spec)}`);
         else v.check(spec, schema.components[kind], '');
         return v.errors.slice(0, MAX_ERRORS);
@@ -310,11 +358,12 @@ const hubRich = (() => {
     function card(kind, spec, { tools } = {}) {
         const fig = el('figure', `rich-card rich-card-${kind}`);
         const title = spec?.title;
-        if (title || tools?.length) {
+        if (title || tools?.length || spec?.illustrative) {
             const head = el('div', 'rich-head');
             const t = el('div', 'rich-title');
             if (title) inlineMd(title, t);
             head.append(t);
+            if (spec.illustrative) t.append(el('span', 'rich-badge', 'Illustrative', { title: 'Synthetic or explanatory: not a measured result' }));
             if (tools?.length) { const box = el('div', 'rich-tools'); box.append(...tools); head.append(box); }
             fig.append(head);
         }
@@ -497,12 +546,14 @@ const hubRich = (() => {
             return { type, x, y: [y], z, traces: [{ type: 'heatmap', z: grid, x: xs.map(v => plotText(v)), y: ys.map(v => plotText(v)), colorscale: 'Viridis', hoverongaps: false, colorbar: { outlinewidth: 0, thickness: 12, title: { text: plotText(z || ''), side: 'right' } } }] };
         }
         const x = spec.x || (type === 'histogram' ? columns.find(c => records.some(r => typeof r[c] === 'number')) : columns[0]);
-        const skip = new Set([x, spec.group_by, spec.z, ...[].concat(spec.error_y || [])]);
+        const skip = new Set([x, spec.group_by, spec.z, spec.point_labels, ...[].concat(spec.error_y || [], spec.band_lower || [], spec.band_upper || [])]);
         let ys = spec.y === undefined ? columns.filter(c => !skip.has(c) && records.some(r => typeof r[c] === 'number')) : [].concat(spec.y);
         if (type === 'histogram') ys = [x];
         const errs = [].concat(spec.error_y || []);
+        const lows = [].concat(spec.band_lower || []), highs = [].concat(spec.band_upper || []);
         const groups = spec.group_by ? [...new Set(records.map(r => r[spec.group_by]))] : [null];
         const traces = [];
+        let series = 0;
         const horizontal = type === 'bar' && spec.horizontal;
         const many = records.length > 60;
         ys.forEach((col, i) => {
@@ -511,11 +562,21 @@ const hubRich = (() => {
                 const name = plotText(g === null ? col : ys.length > 1 ? `${g} · ${col}` : g);
                 const xv = rows.map(r => (typeof r[x] === 'string' ? plotText(r[x]) : r[x]));
                 const yv = rows.map(r => asNumber(r[col]));
+                const colour = PALETTE[series++ % PALETTE.length];
                 const t = { name };
+                if (lows[i] && highs[i] && type !== 'bar' && type !== 'histogram') {
+                    const edge = { type: 'scatter', mode: 'lines', x: xv, line: { width: 0, color: colour }, hoverinfo: 'skip', showlegend: false };
+                    traces.push({ ...edge, y: rows.map(r => asNumber(r[highs[i]])), name: `${name} upper` });
+                    traces.push({ ...edge, y: rows.map(r => asNumber(r[lows[i]])), name: `${name} band`, fill: 'tonexty', fillcolor: colour + '33' });
+                }
                 if (type === 'histogram') Object.assign(t, { type: 'histogram', x: yv, nbinsx: spec.bins, opacity: groups.length > 1 ? 0.7 : 0.9 });
                 else if (type === 'bar') Object.assign(t, { type: 'bar', x: horizontal ? yv : xv, y: horizontal ? xv : yv, orientation: horizontal ? 'h' : 'v', marker: { line: { width: 0 } } });
                 else {
-                    Object.assign(t, { type: 'scatter', x: xv, y: yv, mode: type === 'scatter' ? 'markers' : many ? 'lines' : 'lines+markers', line: { width: 2.2, shape: 'linear' }, marker: { size: type === 'scatter' ? 8 : 6 } });
+                    Object.assign(t, { type: 'scatter', x: xv, y: yv, mode: type === 'scatter' ? 'markers' : many ? 'lines' : 'lines+markers', line: { width: 2.2, shape: 'linear', color: colour }, marker: { size: type === 'scatter' ? 8 : 6, color: colour } });
+                    if (spec.point_labels) {
+                        t.text = rows.map(r => plotText(r[spec.point_labels] ?? ''));
+                        if (records.length <= 30) Object.assign(t, { mode: 'markers+text', textposition: 'top center', textfont: { size: 11 } });
+                    }
                     if (type === 'area') Object.assign(t, spec.stacked ? { stackgroup: 'one' } : { fill: 'tozeroy' });
                 }
                 if (errs[i] && type !== 'histogram') {
@@ -526,7 +587,23 @@ const hubRich = (() => {
                 traces.push(t);
             }
         });
+        if (spec.pareto && type === 'scatter' && ys.length) {
+            const front = paretoFront(records.map(r => [asNumber(r[x]), asNumber(r[ys[0]]), r]), spec.pareto);
+            if (front.length) traces.push({ type: 'scatter', mode: 'lines+markers', name: plotText(spec.pareto.label || 'Pareto front'), x: front.map(p => p[0]), y: front.map(p => p[1]),
+                text: spec.point_labels ? front.map(p => plotText(p[2][spec.point_labels] ?? '')) : undefined,
+                line: { shape: 'hv', width: 1.6, dash: 'dot', color: '#f3cf86' }, marker: { size: 13, symbol: 'circle-open', line: { width: 2, color: '#f3cf86' } } });
+        }
         return { type, x, y: ys, traces, horizontal };
+    }
+    // Non-dominated points of [x, y, record] triples; better = {x: 'lower'|'higher', y: 'lower'|'higher'}. Sorted along x.
+    function paretoFront(points, better) {
+        const sx = better.x === 'lower' ? 1 : -1, sy = better.y === 'higher' ? 1 : -1;
+        const valid = points.filter(p => Number.isFinite(p[0]) && Number.isFinite(p[1]));
+        valid.sort((a, b) => sx * (a[0] - b[0]) || sy * (b[1] - a[1]));
+        const front = [];
+        let best = -Infinity;
+        for (const p of valid) if (sy * p[1] > best) { best = sy * p[1]; front.push(p); }
+        return front;
     }
     // Log axes: label the data's own values when there are few of them, else a 1-2-5 ladder, always as plain numbers.
     function logTicks(values) {
@@ -557,7 +634,7 @@ const hubRich = (() => {
             font: { family: t.font, color: t.text, size: 12 },
             margin: { l: 56, r: 18, t: model.traces.length > 1 ? 36 : 14, b: 48 },
             hoverlabel: { bgcolor: '#121624', bordercolor: 'rgba(188,202,244,0.25)', font: { color: t.text, family: t.font, size: 12 } },
-            showlegend: model.traces.length > 1 && model.type !== 'heatmap',
+            showlegend: model.traces.filter(tr => tr.showlegend !== false).length > 1 && model.type !== 'heatmap',
             legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom', font: { size: 12, color: t.muted }, bgcolor: 'rgba(0,0,0,0)' },
             xaxis: axis(model.horizontal ? yTitle : xTitle, model.horizontal ? spec.log_y : spec.log_x, model.horizontal ? spec.y_range : spec.x_range, model.traces.map(tr => tr.x || [])),
             yaxis: axis(model.horizontal ? xTitle : yTitle, model.horizontal ? spec.log_x : spec.log_y, model.horizontal ? spec.x_range : spec.y_range, model.traces.map(tr => tr.y || [])),
@@ -597,7 +674,7 @@ const hubRich = (() => {
         Promise.all([records, loadPlotly()]).then(([data, Plotly]) => {
             const columns = data.columns;
             if (!spec.matrix) {
-                const missing = ['x', 'y', 'z', 'group_by', 'error_y'].flatMap(f => [].concat(spec[f] ?? [])).filter(c => !columns.includes(c));
+                const missing = ['x', 'y', 'z', 'group_by', 'error_y', 'band_lower', 'band_upper', 'point_labels'].flatMap(f => [].concat(spec[f] ?? [])).filter(c => !columns.includes(c));
                 if (missing.length) { fail(`Column${missing.length > 1 ? 's' : ''} not found: ${missing.join(', ')} (available: ${columns.join(', ')})`); return; }
                 if (!data.records.length) { fail('No data rows.'); return; }
             }
@@ -922,7 +999,463 @@ const hubRich = (() => {
         return fig;
     }
 
-    const RENDERERS = { chart: renderChart, table: renderTable, metrics: renderMetrics, images: renderImages, compare: renderCompare, overlay: renderOverlay, sources: renderSources, links: renderLinks, artifact: renderArtifact, callout: renderCallout };
+    // ---------- containers: tabs, details ----------
+    // Section content: markdown text (may hold fences) followed by nested {type, spec|source} blocks.
+    function sectionContent(section, ctx) {
+        const box = el('div', 'rich-section');
+        if (section.text) box.append(md(section.text, ctx));
+        for (const item of section.blocks || []) {
+            const body = item.type === 'mermaid' ? item.source : JSON.stringify(item.spec);
+            box.append(block(item.type, body, { thread: ctx?.thread }));
+        }
+        return box;
+    }
+    let tabSeq = 0;
+    function renderTabs(spec, ctx) {
+        const { fig, body } = card('tabs', spec);
+        const id = `rich-tabs-${++tabSeq}`;
+        const list = el('div', 'rich-tablist', undefined, { role: 'tablist', 'aria-label': spec.title || 'Views' });
+        const panels = el('div', 'rich-tabpanels');
+        let current = Math.min(spec.selected || 0, spec.tabs.length - 1);
+        const tabs = spec.tabs.map((tab, i) => {
+            const b = button(tab.label, 'rich-tab', () => select(i), { role: 'tab', id: `${id}-t${i}`, 'aria-controls': `${id}-p${i}` });
+            b.addEventListener('keydown', e => {
+                const step = { ArrowRight: 1, ArrowLeft: -1, Home: -Infinity, End: Infinity }[e.key];
+                if (step === undefined) return;
+                e.preventDefault();
+                const next = step === -Infinity ? 0 : step === Infinity ? spec.tabs.length - 1 : (current + step + spec.tabs.length) % spec.tabs.length;
+                select(next); tabs[next].focus();
+            });
+            return b;
+        });
+        // Panels build on first view so charts measure a visible box.
+        const built = spec.tabs.map((_, i) => {
+            const panel = el('div', 'rich-tabpanel', undefined, { role: 'tabpanel', id: `${id}-p${i}`, 'aria-labelledby': `${id}-t${i}`, tabindex: '0' });
+            panel.hidden = true;
+            panels.append(panel);
+            return panel;
+        });
+        function select(i) {
+            current = i;
+            tabs.forEach((b, k) => { b.setAttribute('aria-selected', String(k === i)); b.tabIndex = k === i ? 0 : -1; });
+            built.forEach((p, k) => {
+                p.hidden = k !== i;
+                if (k === i && !p.childElementCount) p.append(sectionContent(spec.tabs[k], ctx));
+            });
+        }
+        list.append(...tabs);
+        body.append(list, panels);
+        select(current);
+        return fig;
+    }
+    function renderDetails(spec, ctx) {
+        const box = el('details', 'rich-card rich-details');
+        const summary = el('summary', 'rich-details-summary');
+        inlineMd(spec.summary, summary, ctx);
+        box.append(summary);
+        const fill = () => { if (box.childElementCount === 1) box.append(sectionContent(spec, ctx)); };
+        box.addEventListener('toggle', () => { if (box.open) fill(); });
+        if (spec.open) { box.open = true; fill(); }
+        return box;
+    }
+
+    // ---------- figure: inline SVG shown as an image (no script, no external loads) ----------
+    function svgUrl(svg) {
+        let text = String(svg).trim();
+        if (!/^(<\?xml[^>]*>\s*)?<svg[^>]*\sxmlns\s*=/.test(text)) text = text.replace(/<svg(?=[\s>])/, '<svg xmlns="http://www.w3.org/2000/svg"');
+        return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(text);
+    }
+    function renderFigure(spec) {
+        const { fig, body } = card('figure', spec);
+        const frame = el('div', `rich-figure bg-${spec.background || 'none'}`);
+        const alt = spec.alt || spec.title || spec.caption || 'Figure';
+        const item = { url: svgUrl(spec.svg), alt, label: spec.title, caption: spec.caption };
+        const img = el('img', 'rich-figure-img', undefined, { src: item.url, alt, decoding: 'async', tabindex: '0', role: 'button', 'aria-label': `Enlarge: ${alt}` });
+        if (spec.max_height) img.style.maxHeight = `${spec.max_height}px`;
+        const open = () => openLightbox([item], 0);
+        img.addEventListener('click', open);
+        img.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+        img.addEventListener('error', () => img.replaceWith(notice('The SVG could not be drawn (is it well-formed XML?).', 'warn')));
+        frame.append(img);
+        body.append(frame);
+        return fig;
+    }
+
+    // ---------- safe arithmetic expressions (demo) ----------
+    const FUNCS = {
+        sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan, atan2: Math.atan2,
+        sinh: Math.sinh, cosh: Math.cosh, tanh: Math.tanh, exp: Math.exp, log: Math.log, log2: Math.log2, log10: Math.log10,
+        sqrt: Math.sqrt, cbrt: Math.cbrt, abs: Math.abs, sign: Math.sign, min: Math.min, max: Math.max, floor: Math.floor,
+        ceil: Math.ceil, round: Math.round, pow: Math.pow, hypot: Math.hypot, clamp: (v, lo, hi) => Math.min(Math.max(v, lo), hi),
+    };
+    const CONSTS = { pi: Math.PI, e: Math.E };
+    // Compiles an expression to {run(env) → number, names: Set}; throws on syntax errors. Never uses eval.
+    function compileExpr(source) {
+        const tokens = [];
+        const re = /\s*(?:(\d+\.?\d*(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?)|([A-Za-z_][A-Za-z0-9_]*)|(<=|>=|==|!=|&&|\|\||[-+*/%^(),?:<>!]))/y;
+        let m, at = 0;
+        const text = String(source);
+        while (at < text.length) {
+            re.lastIndex = at;
+            if (!(m = re.exec(text))) { if (!text.slice(at).trim()) break; throw new Error(`unexpected "${text.slice(at).trim()[0]}"`); }
+            at = re.lastIndex;
+            tokens.push(m[1] !== undefined ? { num: Number(m[1]) } : m[2] !== undefined ? { name: m[2] } : { op: m[3] });
+        }
+        let i = 0;
+        const names = new Set();
+        const peek = () => tokens[i], isOp = op => tokens[i]?.op === op;
+        const expect = op => { if (!isOp(op)) throw new Error(`expected "${op}"`); i++; };
+        const num = v => (typeof v === 'boolean' ? +v : v);
+        function primary() {
+            const t = tokens[i++];
+            if (!t) throw new Error('unexpected end');
+            if (t.num !== undefined) return () => t.num;
+            if (t.op === '(') { const inner = ternary(); expect(')'); return inner; }
+            if (t.op === '-') { const a = unary(); return env => -a(env); }
+            if (t.name !== undefined) {
+                if (isOp('(')) {
+                    const fn = Object.prototype.hasOwnProperty.call(FUNCS, t.name) ? FUNCS[t.name] : null;
+                    if (!fn) throw new Error(`unknown function "${t.name}"`);
+                    i++;
+                    const args = [];
+                    if (!isOp(')')) { do args.push(ternary()); while (isOp(',') && ++i); }
+                    expect(')');
+                    return env => fn(...args.map(a => a(env)));
+                }
+                names.add(t.name);
+                return env => {
+                    if (Object.prototype.hasOwnProperty.call(env, t.name)) return num(env[t.name]);
+                    if (Object.prototype.hasOwnProperty.call(CONSTS, t.name)) return CONSTS[t.name];
+                    throw new Error(`unknown name "${t.name}"`);
+                };
+            }
+            throw new Error(`unexpected "${t.op}"`);
+        }
+        function power() { const base = primary(); if (isOp('^')) { i++; const exp = unary(); return env => Math.pow(base(env), exp(env)); } return base; }
+        function unary() {
+            if (isOp('-')) { i++; const a = unary(); return env => -a(env); }
+            if (isOp('+')) { i++; return unary(); }
+            if (isOp('!')) { i++; const a = unary(); return env => +!a(env); }
+            return power();
+        }
+        const binary = (next, ops) => () => {
+            let left = next();
+            while (peek()?.op && ops[peek().op]) {
+                const f = ops[tokens[i++].op], l = left, r = next();
+                left = env => f(l(env), r(env));
+            }
+            return left;
+        };
+        const mul = binary(unary, { '*': (a, b) => a * b, '/': (a, b) => a / b, '%': (a, b) => a % b });
+        const add = binary(mul, { '+': (a, b) => a + b, '-': (a, b) => a - b });
+        const cmp = binary(add, { '<': (a, b) => +(a < b), '>': (a, b) => +(a > b), '<=': (a, b) => +(a <= b), '>=': (a, b) => +(a >= b) });
+        const eq = binary(cmp, { '==': (a, b) => +(a === b), '!=': (a, b) => +(a !== b) });
+        const and = binary(eq, { '&&': (a, b) => +(a && b) });
+        const or = binary(and, { '||': (a, b) => +(a || b) });
+        function ternary() {
+            const cond = or();
+            if (!isOp('?')) return cond;
+            i++;
+            const a = ternary(); expect(':'); const b = ternary();
+            return env => (cond(env) ? a(env) : b(env));
+        }
+        const run = ternary();
+        if (i < tokens.length) throw new Error(`unexpected "${tokens[i].op ?? tokens[i].name ?? tokens[i].num}"`);
+        return { run, names };
+    }
+    // Template with {{expr}} / {{expr | digits}} holes; holes naming unknown variables stay literal (e.g. LaTeX {{a}}).
+    function compileTemplate(text, known) {
+        const parts = [];
+        const unknown = [];
+        let last = 0;
+        for (const m of text.matchAll(/\{\{([^{}]+?)\}\}/g)) {
+            const [expr, digits] = m[1].split('|').map(s => s.trim());
+            let compiled = null;
+            try { compiled = compileExpr(expr); } catch { compiled = null; }
+            const isKnown = n => known.has(n) || Object.prototype.hasOwnProperty.call(CONSTS, n);
+            if (!compiled || [...compiled.names].some(n => !isKnown(n)) || (digits !== undefined && !/^\d{1,2}$/.test(digits))) {
+                if (compiled) unknown.push(...[...compiled.names].filter(n => !isKnown(n)));
+                continue;
+            }
+            parts.push(text.slice(last, m.index), { run: compiled.run, digits: digits === undefined ? null : Number(digits) });
+            last = m.index + m[0].length;
+        }
+        parts.push(text.slice(last));
+        return {
+            unknown,
+            fill(env, escape) {
+                return parts.map(p => {
+                    if (typeof p === 'string') return p;
+                    let v;
+                    try { v = p.run(env); } catch { return '?'; }
+                    const s = !Number.isFinite(v) ? String(v) : p.digits === null ? fmt(v) : v.toFixed(p.digits);
+                    return escape ? escape(s) : s;
+                }).join('');
+            },
+        };
+    }
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    function svgEl(tag, attrs, text) {
+        const node = document.createElementNS(SVG_NS, tag);
+        for (const [k, v] of Object.entries(attrs || {})) if (v !== undefined && v !== null) node.setAttribute(k, v);
+        if (text !== undefined) node.textContent = text;
+        return node;
+    }
+    function niceTicks(lo, hi, count = 5) {
+        if (!(hi > lo)) return [lo];
+        const raw = (hi - lo) / count, mag = 10 ** Math.floor(Math.log10(raw));
+        const step = [1, 2, 2.5, 5, 10].map(f => f * mag).find(s => s >= raw) || raw;
+        const out = [];
+        for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) out.push(Number(v.toPrecision(12)));
+        return out;
+    }
+    function demoPlot(plot, compiled, env) {
+        const W = 640, H = plot.height || 240, M = { l: 48, r: 14, t: 12, b: plot.x_label ? 40 : 26 };
+        const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'rich-demo-plot', role: 'img', 'aria-label': `Plot of ${plot.series.map(s => s.label || s.y).join(', ')}` });
+        let x0, x1;
+        try { x0 = compiled.xr[0].run(env); x1 = compiled.xr[1].run(env); } catch (e) { svg.append(svgEl('text', { x: 12, y: 24, class: 'rich-demo-err' }, `x_range: ${e.message}`)); return svg; }
+        if (!(Number.isFinite(x0) && Number.isFinite(x1) && x1 > x0)) { svg.append(svgEl('text', { x: 12, y: 24, class: 'rich-demo-err' }, 'x_range must be increasing')); return svg; }
+        const n = plot.samples || 200;
+        const lines = compiled.series.map(s => {
+            const pts = [];
+            for (let k = 0; k < n; k++) {
+                const x = x0 + (x1 - x0) * k / (n - 1);
+                let y; try { y = s.run({ ...env, x }); } catch { y = NaN; }
+                pts.push([x, y]);
+            }
+            return pts;
+        });
+        const marks = compiled.points.map(p => { try { return [p.x.run(env), p.y.run(env), p.label]; } catch { return [NaN, NaN, p.label]; } });
+        let [y0, y1] = plot.y_range || [Infinity, -Infinity];
+        if (!plot.y_range) {
+            for (const pts of lines) for (const [, y] of pts) if (Number.isFinite(y)) { y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+            for (const [, y] of marks) if (Number.isFinite(y)) { y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+            if (!Number.isFinite(y0)) { y0 = 0; y1 = 1; }
+            if (y1 === y0) { y0 -= 1; y1 += 1; }
+            const pad = (y1 - y0) * 0.06; y0 -= pad; y1 += pad;
+        }
+        const sx = x => M.l + (x - x0) / (x1 - x0) * (W - M.l - M.r);
+        const sy = y => H - M.b - (y - y0) / (y1 - y0) * (H - M.t - M.b);
+        const grid = svgEl('g', { class: 'rich-demo-grid' });
+        for (const t of niceTicks(y0, y1)) { grid.append(svgEl('line', { x1: M.l, x2: W - M.r, y1: sy(t), y2: sy(t) }), svgEl('text', { x: M.l - 6, y: sy(t) + 4, 'text-anchor': 'end' }, fmt(t))); }
+        for (const t of niceTicks(x0, x1, 8)) grid.append(svgEl('text', { x: sx(t), y: H - M.b + 16, 'text-anchor': 'middle' }, fmt(t)));
+        grid.append(svgEl('line', { x1: M.l, x2: W - M.r, y1: H - M.b, y2: H - M.b, class: 'axis' }));
+        if (plot.x_label) grid.append(svgEl('text', { x: (M.l + W - M.r) / 2, y: H - 6, 'text-anchor': 'middle', class: 'label' }, plot.x_label));
+        if (plot.y_label) grid.append(svgEl('text', { x: 12, y: (M.t + H - M.b) / 2, 'text-anchor': 'middle', class: 'label', transform: `rotate(-90 12 ${(M.t + H - M.b) / 2})` }, plot.y_label));
+        svg.append(grid);
+        const clip = `rich-demo-clip-${Math.random().toString(36).slice(2, 8)}`;
+        const defs = svgEl('defs');
+        const cp = svgEl('clipPath', { id: clip });
+        cp.append(svgEl('rect', { x: M.l, y: M.t, width: W - M.l - M.r, height: H - M.t - M.b }));
+        defs.append(cp);
+        svg.append(defs);
+        const g = svgEl('g', { 'clip-path': `url(#${clip})` });
+        lines.forEach((pts, k) => {
+            let d = '', pen = false;
+            for (const [x, y] of pts) {
+                if (!Number.isFinite(y)) { pen = false; continue; }
+                const Y = Math.max(-1e4, Math.min(1e4, sy(y)));
+                d += `${pen ? 'L' : 'M'}${sx(x).toFixed(2)},${Y.toFixed(2)}`; pen = true;
+            }
+            g.append(svgEl('path', { d, fill: 'none', stroke: plot.series[k].colour || PALETTE[k % PALETTE.length], 'stroke-width': 2.2, 'stroke-linejoin': 'round' }));
+        });
+        svg.append(g);
+        for (const [x, y, label] of marks) {
+            if (!Number.isFinite(x) || !Number.isFinite(y) || x < x0 || x > x1 || y < y0 || y > y1) continue;
+            svg.append(svgEl('circle', { cx: sx(x), cy: sy(y), r: 4.5, class: 'rich-demo-point' }));
+            if (label) svg.append(svgEl('text', { x: sx(x) + 8, y: sy(y) - 8, class: 'rich-demo-point-label' }, label));
+        }
+        if (plot.series.length > 1 || plot.series[0].label) {
+            const legend = svgEl('g', { class: 'rich-demo-legend' });
+            let lx = M.l + 8;
+            plot.series.forEach((s, k) => {
+                const label = s.label || s.y;
+                legend.append(svgEl('rect', { x: lx, y: M.t + 4, width: 14, height: 3, fill: s.colour || PALETTE[k % PALETTE.length] }), svgEl('text', { x: lx + 18, y: M.t + 9 }, label));
+                lx += 30 + label.length * 6.5;
+            });
+            svg.append(legend);
+        }
+        return svg;
+    }
+    function renderDemo(spec, ctx) {
+        const defaults = Object.fromEntries(spec.params.map(p => [p.id, p.value ?? (p.control === 'toggle' ? false : p.control === 'select' ? p.options?.[0]?.value ?? 0 : p.min ?? 0)]));
+        let env = { ...defaults };
+        const controls = el('div', 'rich-demo-controls');
+        const inputs = [];
+        const reset = button('Reset', 'rich-tool-btn', () => { env = { ...defaults }; inputs.forEach(f => f()); draw(); }, { title: 'Restore the initial values' });
+        const { fig, body } = card('demo', { illustrative: spec.illustrative ?? true, ...spec }, { tools: [reset] });
+        const problems = [];
+        const compile = (expr, where) => { try { return compileExpr(expr); } catch (e) { problems.push(`${where}: ${e.message}`); return { run: () => NaN, names: new Set() }; } };
+        const derived = Object.entries(spec.derived || {}).map(([name, expr]) => [name, compile(expr, `derived.${name}`)]);
+        const known = new Set([...spec.params.map(p => p.id), ...derived.map(([n]) => n)]);
+        for (const p of spec.params) {
+            const row = el('label', 'rich-demo-row');
+            const name = el('span', 'rich-demo-label');
+            inlineMd(p.label || p.id, name, ctx);
+            const out = el('output', 'rich-demo-value');
+            const places = Math.min(6, (String(p.step ?? '').split('.')[1] || '').length);
+            const num = v => places ? v.toFixed(places) : fmt(v);
+            const show = () => { const v = env[p.id]; out.textContent = typeof v === 'boolean' ? (v ? 'on' : 'off') : p.control === 'select' ? (p.options.find(o => o.value === v)?.label ?? fmt(v)) : `${num(v)}${p.unit ? ' ' + p.unit : ''}`; };
+            let input;
+            if (p.control === 'toggle') {
+                input = el('input', '', undefined, { type: 'checkbox' });
+                input.addEventListener('change', () => { env[p.id] = input.checked; show(); draw(); });
+                inputs.push(() => { input.checked = !!env[p.id]; show(); });
+            } else if (p.control === 'select') {
+                input = el('select', 'rich-demo-select');
+                (p.options || []).forEach((o, k) => input.append(el('option', '', o.label ?? fmt(o.value), { value: String(k) })));
+                input.addEventListener('change', () => { env[p.id] = p.options[Number(input.value)].value; show(); draw(); });
+                inputs.push(() => { input.value = String(Math.max(0, p.options.findIndex(o => o.value === env[p.id]))); show(); });
+            } else {
+                const lo = p.min ?? 0, hi = p.max ?? Math.max(1, lo + 1);
+                input = el('input', 'rich-demo-range', undefined, { type: 'range', min: String(lo), max: String(hi), step: String(p.step || (hi - lo) / 100) });
+                input.addEventListener('input', () => { env[p.id] = Number(input.value); show(); draw(); });
+                inputs.push(() => { input.value = String(env[p.id]); show(); });
+            }
+            input.setAttribute('aria-label', p.label || p.id);
+            row.append(name, input, out);
+            controls.append(row);
+        }
+        inputs.forEach(f => f());
+        const stage = el('div', 'rich-demo-stage');
+        const svgT = spec.svg ? compileTemplate(spec.svg, known) : null;
+        const texT = spec.tex ? compileTemplate(spec.tex, known) : null;
+        const textT = spec.text ? compileTemplate(spec.text, known) : null;
+        for (const [label, t] of [['svg', svgT], ['text', textT]]) if (t?.unknown.length) problems.push(`${label}: unknown name${t.unknown.length > 1 ? 's' : ''} ${[...new Set(t.unknown)].join(', ')}`);
+        const plotC = spec.plot ? {
+            xr: spec.plot.x_range.map((e, k) => compile(e, `plot.x_range[${k}]`)),
+            series: spec.plot.series.map((s, k) => compile(s.y, `plot.series[${k}].y`)),
+            points: (spec.plot.points || []).map((p, k) => ({ x: compile(p.x, `plot.points[${k}].x`), y: compile(p.y, `plot.points[${k}].y`), label: p.label })),
+        } : null;
+        const svgImg = svgT ? el('img', 'rich-demo-svg', undefined, { alt: spec.title || 'Interactive figure' }) : null;
+        const texBox = texT ? el('div', 'rich-demo-tex md-math md-math-block', undefined, { 'aria-live': 'polite' }) : null;
+        const textBox = textT ? el('div', 'rich-demo-text', undefined, { 'aria-live': 'polite' }) : null;
+        const plotBox = plotC ? el('div', 'rich-demo-plotbox') : null;
+        stage.append(...[svgImg, plotBox, texBox, textBox].filter(Boolean));
+        const xml = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+        let frame = 0;
+        function compute() {
+            const full = { ...env };
+            for (const [name, c] of derived) { try { full[name] = c.run(full); } catch { full[name] = NaN; } }
+            return full;
+        }
+        function paint() {
+            frame = 0;
+            const full = compute();
+            if (svgImg) svgImg.src = svgUrl(svgT.fill(full, xml));
+            if (texBox) texBox.replaceChildren(typeof hubMarkdown !== 'undefined' ? hubMarkdown.tex(texT.fill(full), true) : texT.fill(full));
+            if (textBox) textBox.replaceChildren(md(textT.fill(full), ctx));
+            if (plotBox) plotBox.replaceChildren(demoPlot(spec.plot, plotC, full));
+        }
+        function draw() { if (!frame) frame = requestAnimationFrame(paint); }
+        body.append(controls, stage);
+        if (problems.length) body.append(notice(problems.slice(0, 4).join(' · '), 'warn'));
+        paint();
+        return fig;
+    }
+
+    // ---------- correspondences ----------
+    const MATCH_COLOURS = { inlier: '#6fe39a', outlier: '#ff7a6b', unknown: '#8fb3ff' };
+    function loadImage(url) {
+        return new Promise((resolve, reject) => {
+            const img = new Image();
+            img.decoding = 'async';
+            img.onload = () => resolve(img);
+            img.onerror = () => reject(new Error('could not load'));
+            img.src = url;
+        });
+    }
+    function renderCorrespondences(spec, ctx) {
+        let layout = spec.layout || 'horizontal';
+        const show = { inlier: true, outlier: true, unknown: true, keypoints: true, boxes: true };
+        const tools = [segmented([['horizontal', 'Side by side'], ['vertical', 'Stacked']], layout, key => { layout = key; paint(); }, 'Layout')];
+        const { fig, body } = card('correspondences', spec, { tools });
+        const stage = el('div', 'rich-corr-stage');
+        stage.append(skeleton(220, 'Loading images…'));
+        const controls = el('div', 'rich-corr-controls');
+        body.append(stage, controls);
+        const matches = (spec.matches || []).map(m => ({ p: m.slice(0, 4).map(Number), state: m.length < 5 ? 'unknown' : m[4] === true || m[4] === 1 ? 'inlier' : 'outlier' }));
+        const count = s => matches.filter(m => m.state === s).length;
+        const counts = { inlier: count('inlier'), outlier: count('outlier'), unknown: count('unknown') };
+        const where = [spec.left, spec.right].map(side => resolveSrc(side.src, ctx, { images: true }));
+        const bad = where.findIndex(w => !w.url);
+        if (bad >= 0) { stage.replaceChildren(notice(`Image unavailable (${bad ? 'right' : 'left'}): ${where[bad].error || 'remote images are not loaded'}`, 'warn')); return fig; }
+        let images = null;
+        // Evenly subsample lines; counts always use every match.
+        const limit = spec.max_lines || defaultOf('correspondences', 'max_lines') || 400;
+        const drawn = matches.length <= limit ? matches.map((_, i) => i) : Array.from({ length: limit }, (_, k) => Math.floor(k * matches.length / limit));
+        function paint() {
+            if (!images) return;
+            const [a, b] = images;
+            const norm = spec.coords === 'normalized';
+            const dims = [[a.naturalWidth, a.naturalHeight], [b.naturalWidth, b.naturalHeight]];
+            const gap = 12;
+            let s1, ox, oy, W, H;
+            if (layout === 'vertical') { s1 = dims[0][0] / dims[1][0]; ox = 0; oy = dims[0][1] + gap; W = dims[0][0]; H = oy + dims[1][1] * s1; }
+            else { s1 = dims[0][1] / dims[1][1]; ox = dims[0][0] + gap; oy = 0; W = ox + dims[1][0] * s1; H = dims[0][1]; }
+            const place = [(x, y) => [norm ? x * dims[0][0] : x, norm ? y * dims[0][1] : y], (x, y) => [ox + (norm ? x * dims[1][0] : x) * s1, oy + (norm ? y * dims[1][1] : y) * s1]];
+            const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'rich-corr', role: 'img', 'aria-label': `${spec.left.label || 'Left'} and ${spec.right.label || 'Right'} with ${matches.length} matches` });
+            svg.append(svgEl('image', { href: where[0].url, x: 0, y: 0, width: dims[0][0], height: dims[0][1] }), svgEl('image', { href: where[1].url, x: ox, y: oy, width: dims[1][0] * s1, height: dims[1][1] * s1 }));
+            const r = Math.max(W, H) / 260;
+            if (show.boxes) for (const [k, side] of [[0, 'left'], [1, 'right']]) for (const box of spec.boxes?.[side] || []) {
+                const [x, y] = place[k](box.box[0], box.box[1]);
+                const scale = k ? s1 : 1, w = (norm ? box.box[2] * dims[k][0] : box.box[2]) * scale, h = (norm ? box.box[3] * dims[k][1] : box.box[3]) * scale;
+                const colour = box.colour || '#f3cf86';
+                const g = svgEl('g', { class: 'rich-corr-box' });
+                g.append(svgEl('rect', { x, y, width: w, height: h, fill: 'none', stroke: colour, 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' }));
+                if (box.label) g.append(svgEl('text', { x: x + r, y: y - r, fill: colour, 'font-size': r * 4.2, class: 'rich-corr-box-label' }, box.label));
+                svg.append(g);
+            }
+            if (show.keypoints) for (const [k, side] of [[0, 'left'], [1, 'right']]) {
+                const g = svgEl('g', { class: 'rich-corr-kp' });
+                for (const [x0, y0] of spec.keypoints?.[side] || []) { const [x, y] = place[k](x0, y0); g.append(svgEl('circle', { cx: x, cy: y, r: r * 0.8 })); }
+                svg.append(g);
+            }
+            const lines = svgEl('g', { class: 'rich-corr-lines' });
+            for (const i of drawn) {
+                const m = matches[i];
+                if (!show[m.state]) continue;
+                const [x1, y1] = place[0](m.p[0], m.p[1]), [x2, y2] = place[1](m.p[2], m.p[3]);
+                const g = svgEl('g', { class: `rich-corr-match ${m.state}` });
+                const colour = MATCH_COLOURS[m.state];
+                g.append(svgEl('line', { x1, y1, x2, y2, stroke: colour, 'vector-effect': 'non-scaling-stroke' }),
+                    svgEl('circle', { cx: x1, cy: y1, r, fill: colour }), svgEl('circle', { cx: x2, cy: y2, r, fill: colour }),
+                    svgEl('title', {}, `#${i + 1} ${m.state === 'unknown' ? '' : m.state + ' '}(${fmt(m.p[0])}, ${fmt(m.p[1])}) → (${fmt(m.p[2])}, ${fmt(m.p[3])})`));
+                lines.append(g);
+            }
+            svg.append(lines);
+            stage.replaceChildren(svg);
+            const labels = el('div', `rich-corr-labels ${layout}`);
+            labels.append(el('span', '', spec.left.label || 'Left'), el('span', '', spec.right.label || 'Right'));
+            stage.append(labels);
+        }
+        const toggle = (key, text, colour) => {
+            const id = `rich-corr-${Math.random().toString(36).slice(2, 9)}`;
+            const row = el('label', 'rich-corr-toggle', undefined, { for: id });
+            const box = el('input', '', undefined, { type: 'checkbox', id });
+            box.checked = show[key];
+            box.addEventListener('change', () => { show[key] = box.checked; paint(); });
+            const dot = el('span', 'rich-corr-dot', undefined, { 'aria-hidden': 'true' });
+            dot.style.background = colour;
+            row.append(box, dot, el('span', '', text));
+            return row;
+        };
+        const total = matches.length;
+        if (counts.inlier) controls.append(toggle('inlier', `Inliers ${counts.inlier}`, MATCH_COLOURS.inlier));
+        if (counts.outlier) controls.append(toggle('outlier', `Outliers ${counts.outlier}`, MATCH_COLOURS.outlier));
+        if (counts.unknown) controls.append(toggle('unknown', `Matches ${counts.unknown}`, MATCH_COLOURS.unknown));
+        if (spec.keypoints?.left?.length || spec.keypoints?.right?.length) controls.append(toggle('keypoints', `Keypoints ${(spec.keypoints.left?.length || 0)} / ${(spec.keypoints.right?.length || 0)}`, '#c7a6ff'));
+        if (spec.boxes?.left?.length || spec.boxes?.right?.length) controls.append(toggle('boxes', 'Boxes', '#f3cf86'));
+        const stats = [`${total} match${total === 1 ? '' : 'es'}`];
+        if (counts.inlier + counts.outlier) stats.push(`inlier ratio ${fmt(counts.inlier / (counts.inlier + counts.outlier))}`);
+        if (drawn.length < total) stats.push(`${drawn.length} lines drawn`);
+        controls.append(el('span', 'rich-corr-stats', stats.join(' · ')));
+        Promise.all(where.map(w => loadImage(w.url))).then(imgs => { images = imgs; paint(); })
+            .catch(() => stage.replaceChildren(notice(`Couldn't load ${spec.left.src} / ${spec.right.src}.`, 'warn')));
+        return fig;
+    }
+
+    const RENDERERS = { chart: renderChart, table: renderTable, metrics: renderMetrics, images: renderImages, compare: renderCompare, overlay: renderOverlay, sources: renderSources, links: renderLinks, artifact: renderArtifact, callout: renderCallout, tabs: renderTabs, details: renderDetails, figure: renderFigure, demo: renderDemo, correspondences: renderCorrespondences };
 
     // ---------- custom element ----------
     // Re-rendered streaming drafts hand finished components over instead of rebuilding them (charts keep state).
@@ -999,5 +1532,5 @@ const hubRich = (() => {
         return picture(item, ctx, { className: 'md-img', onOpen: () => openLightbox([item], 0) });
     }
 
-    return { TYPES, ready, handles, block, validate, resolveSrc, fileUrl, linkFor, anchor, inlineImage, loadPlotly, get schema() { return schema; } };
+    return { TYPES, ready, handles, block, validate, compileExpr, paretoFront, resolveSrc, fileUrl, linkFor, anchor, inlineImage, loadPlotly, get schema() { return schema; } };
 })();

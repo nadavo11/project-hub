@@ -111,6 +111,23 @@ class ValidatorTests(unittest.TestCase):
         self.assertEqual(results[2]["errors"], ["tone: must be one of: info, warning, success, failure"])
         self.assertIn("fence is not closed", results[3]["warnings"][0])
 
+    def test_nested_blocks_and_markdown_fences_are_validated(self):
+        spec = {"tabs": [{"label": "a"}, {"label": "b", "blocks": [{"type": "chart", "spec": {"data": [{"a": 1}], "x": "q"}}, {"type": "mermaid"}]},
+                         {"label": "c", "text": "x\n" + fence("callout", {"tone": "loud", "text": "t"})}]}
+        self.assertEqual(self.errors("tabs", spec), [
+            "tabs[0]: provide at least one of: text, blocks",
+            'tabs[1].blocks[0].spec.x: column "q" not found in data (columns: a)',
+            'tabs[1].blocks[1]: missing required field "source" (mermaid blocks take the diagram text)',
+            "tabs[2].text: block 1 (callout): tone: must be one of: info, warning, success, failure"])
+        self.assertEqual(self.errors("details", {"summary": "s", "blocks": [{"type": "tabs", "spec": {}}]})[0].split(":")[0], "blocks[0].type")
+        self.assertEqual(self.errors("chart", {"data": [{"a": 1, "lo": 0}], "band_lower": "lo"}),
+                         ["provide band_lower and band_upper together (missing band_upper)"])
+        self.assertEqual(self.errors("chart", {"data": [{"a": 1, "b": 2}], "pareto": {"x": "lower", "y": "higher"}}),
+                         ['"pareto" is only allowed when chart_type is scatter'])
+        self.assertTrue(self.errors("figure", {"svg": "<div>not svg</div>"})[0].startswith("svg: must look like"))
+        self.assertEqual(self.errors("demo", {"params": [{"id": "1x"}]}),
+                         ["params[0].id: must look like an identifier such as sigma or n_iter", "provide at least one of: svg, tex, text, plot"])
+
     def test_cli_exit_status(self):
         with tempfile.TemporaryDirectory() as tmp:
             good, bad = Path(tmp, "good.md"), Path(tmp, "bad.md")
@@ -165,6 +182,27 @@ h1{font-size:16px;margin:0 0 10px}label{color:#adb6ce}output{font-weight:700;col
 <div class=bar id=b></div><p id=t></p>
 <script>const d=[[160,7],[80,5],[40,5],[20,1]];const f=()=>{const [m,h]=d[s.value];o.textContent=m+' m';
 b.style.width=(h/8*100)+'%';t.textContent=h+'/8 locations hit (top-1, within 10 m)'};s.oninput=f;f()</script>"""
+
+def wilson(hits, n, z=1.96):
+    """95% Wilson score interval for hits/n, in percent."""
+    p = hits / n
+    centre, half = (p + z * z / (2 * n)) / (1 + z * z / n), z * ((p * (1 - p) + z * z / (4 * n)) / n) ** 0.5 / (1 + z * z / n)
+    return round(100 * (centre - half), 1), round(100 * (centre + half), 1)
+
+
+PILOT_B_CI = [{**row, "top1_lo": wilson(round(row["top1"] * 8 / 100), 8)[0], "top1_hi": wilson(round(row["top1"] * 8 / 100), 8)[1]}
+              for row in PILOT_B]
+PINHOLE_SVG = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 420 160' font-family='system-ui' font-size='12'>"
+               "<rect x='20' y='50' width='60' height='60' rx='6' fill='none' stroke='#8fb3ff' stroke-width='2'/>"
+               "<text x='50' y='130' fill='#adb6ce' text-anchor='middle'>camera C</text>"
+               "<line x1='80' y1='80' x2='400' y2='80' stroke='#adb6ce' stroke-dasharray='4 4'/>"
+               "<line x1='160' y1='30' x2='160' y2='130' stroke='#7fdfd2' stroke-width='2'/>"
+               "<text x='166' y='28' fill='#7fdfd2'>image plane (z = f)</text>"
+               "<line x1='80' y1='80' x2='380' y2='20' stroke='#f3cf86' stroke-width='1.6'/>"
+               "<circle cx='380' cy='20' r='5' fill='#f3cf86'/><text x='372' y='42' fill='#f3cf86' text-anchor='end'>X = (X, Y, Z)</text>"
+               "<circle cx='160' cy='64' r='4' fill='#ff9e8a'/><text x='168' y='68' fill='#ff9e8a'>x = f X / Z</text>"
+               "<script>document.title='pwned'</script></svg>")
+CORR_MATCHES = [[x, y, x * 0.98 + 6, y * 1.01 + 3, (x + y) % 7 != 0] for x in range(60, 760, 70) for y in range(80, 760, 85)]
 
 GALLERY = [
     ("user", "How do the five matchers compare on the PointMatch Atlas subset? Include speed."),
@@ -237,6 +275,35 @@ GALLERY = [
         fence("callout", {"tone": "success", "title": "Pre-registered criterion met", "text": "Pilot A: ≥6/12 hits required, **10/12** observed (log#24)."}),
         "A malformed block degrades to an error card:",
         "```chart\n{\"chart_type\": \"pie\", \"data\": [{\"a\": 1}], \"colour\": \"red\"}\n```",
+    ])),
+    ("user", "Explain the trade-offs visually: Pareto front, uncertainty, geometry and matches."),
+    ("assistant", "\n\n".join([
+        fence("tabs", {"title": "Matchers (log#1)", "tabs": [
+            {"label": "Headline", "blocks": [{"type": "metrics", "spec": {"items": [{"label": "Best AUC@5", "value": 0.862, "note": "RoMa", "href": "log#1"}]}}]},
+            {"label": "Speed vs accuracy", "blocks": [{"type": "chart", "spec": {
+                "chart_type": "scatter", "data": MATCHERS[:4], "x": "sec", "y": "auc5", "point_labels": "model", "log_x": True,
+                "pareto": {"x": "lower", "y": "higher"}, "x_label": "median time", "x_unit": "s/pair", "y_label": "HPatches AUC@5"}}]},
+            {"label": "Pipeline", "text": "Fit stage marked as the intervention point.\n\n```mermaid\n" + PIPELINE + "\n```"}]}),
+        fence("chart", {"title": "Pilot B top-1 with 95% Wilson interval", "data": PILOT_B_CI, "x": "crop_m", "y": "top1",
+                        "band_lower": "top1_lo", "band_upper": "top1_hi", "log_x": True, "y_unit": "%", "y_range": [0, 105],
+                        "caption": "n = 8 locations per size (log#24); band = Wilson score interval computed from the hit counts."}),
+        fence("details", {"summary": "How the interval is computed", "text": "$$\\frac{\\hat p + \\frac{z^2}{2n} \\pm z\\sqrt{\\frac{\\hat p(1-\\hat p)}{n} + \\frac{z^2}{4n^2}}}{1 + \\frac{z^2}{n}}$$",
+                          "blocks": [{"type": "table", "spec": {"rows": PILOT_B_CI}}]}),
+        fence("figure", {"title": "Pinhole projection", "svg": PINHOLE_SVG, "illustrative": True,
+                         "caption": "A point $X$ projects to $x = fX/Z$ on the image plane."}),
+        fence("demo", {"title": "Gaussian blur width", "params": [{"id": "sigma", "label": "σ", "min": 0.3, "max": 3, "step": 0.1, "value": 1, "unit": "px"},
+                                                                  {"id": "half", "label": "Half-width marker", "control": "toggle", "value": True}],
+                       "derived": {"fwhm": "2*sqrt(2*log(2))*sigma"},
+                       "tex": "g(x) = \\frac{1}{ {{sigma | 2}} \\sqrt{2\\pi}} e^{-x^2/(2 \\cdot {{sigma^2 | 2}})}",
+                       "text": "FWHM = **{{fwhm | 2}} px**",
+                       "plot": {"x_range": ["-6", "6"], "y_range": [0, 1.4], "series": [{"y": "exp(-x^2/(2*sigma^2))/(sigma*sqrt(2*pi))", "label": "g(x)"}],
+                                "points": [{"x": "half ? fwhm/2 : 99", "y": "exp(-(fwhm/2)^2/(2*sigma^2))/(sigma*sqrt(2*pi))", "label": "half max"}],
+                                "x_label": "x (px)"}}),
+        fence("correspondences", {"title": "Synthetic matches (test fixture)", "left": {"src": "log-asset:gallery/ortho.jpg", "label": "Orthophoto"},
+                                  "right": {"src": "log-asset:gallery/semantic.png", "label": "Semantic render"}, "coords": "pixels",
+                                  "matches": CORR_MATCHES, "max_lines": 60,
+                                  "keypoints": {"left": [[100, 100], [300, 300]]},
+                                  "boxes": {"right": [{"box": [200, 200, 180, 120], "label": "building"}]}}),
     ])),
 ]
 
@@ -384,7 +451,7 @@ class RichBrowserTests(unittest.TestCase):
         gallery = self.page.locator("#rich-gallery")
         kinds = gallery.locator("hub-rich").evaluate_all("nodes => nodes.map(n => n.dataset.type)")
         self.assertEqual(set(kinds), set(SCHEMA["components"]) | {"mermaid"})
-        self.assertEqual(gallery.locator("hub-rich[data-type=chart]:has(.main-svg)").count(), 5)
+        self.assertEqual(gallery.locator("hub-rich[data-type=chart]:has(.main-svg)").count(), 6)
         self.assertEqual(gallery.locator(".rich-error").count(), 1)
         error = gallery.locator(".rich-error").inner_text()
         self.assertIn("chart_type: must be one of", error)
@@ -495,6 +562,83 @@ class RichBrowserTests(unittest.TestCase):
                 self.assertNotEqual(rich_components.validate_spec(kind, text), [])
         for kind, component in SCHEMA["components"].items():
             self.assertEqual(self.page.evaluate("([k, s]) => hubRich.validate(k, s)", [kind, component["example"]]), [])
+
+    def test_visual_components_interact(self):
+        self.open_gallery(GALLERY[-2:])
+        self.wait_rendered()
+        gallery = self.page.locator("#rich-gallery")
+        # Tabs: lazy panels, keyboard navigation, nested chart with a Pareto front over the labelled points.
+        tabs = gallery.locator("hub-rich[data-type=tabs]")
+        self.assertEqual(tabs.locator("[role=tab]").count(), 3)
+        self.assertEqual(tabs.locator("[role=tabpanel]:not([hidden]) .rich-metric").count(), 1)
+        self.assertEqual(tabs.locator("hub-rich[data-type=chart]").count(), 0)
+        tabs.locator("[role=tab]").first.press("ArrowRight")
+        tabs.locator("hub-rich[data-type=chart] .main-svg").first.wait_for()
+        self.assertEqual(tabs.locator("[role=tab][aria-selected=true]").inner_text(), "Speed vs accuracy")
+        self.assertEqual(tabs.locator(".legendtext").evaluate_all("n => n.map(t => t.textContent)"), ["auc5", "Pareto front"])
+        front = self.page.evaluate("""rows => hubRich.paretoFront(rows.map(r => [r.sec, r.auc5, r.model]), {x: 'lower', y: 'higher'}).map(p => p[2])""", MATCHERS)
+        self.assertEqual(front, ["SIFT", "SP+LightGlue", "RoMa"])
+        tabs.locator("[role=tab]").nth(1).press("End")
+        tabs.locator(".log-flow-node.intervene").wait_for()
+        # Band chart: two invisible edge traces + the series; legend hides the edges.
+        band = gallery.locator("hub-rich[data-type=chart]").last
+        self.assertEqual(band.evaluate("n => n.querySelector('.rich-plot').data.map(t => t.fill || 'none')"), ["none", "tonexty", "none"])
+        # Details: closed, content built when opened.
+        details = gallery.locator("details.rich-details")
+        self.assertEqual(details.locator("hub-rich").count(), 0)
+        details.locator("summary").click()
+        details.locator(".rich-table tbody tr").nth(3).wait_for()
+        self.assertGreater(details.locator(".katex").count(), 0)
+        # Figure: SVG drawn as an image, its script inert.
+        figure = gallery.locator(".rich-figure-img")
+        self.page.wait_for_function("document.querySelector('.rich-figure-img').naturalWidth > 0")
+        self.assertTrue(figure.get_attribute("src").startswith("data:image/svg+xml"))
+        self.assertNotEqual(self.page.title(), "pwned")
+        self.assertEqual(gallery.locator("hub-rich[data-type=figure] .rich-badge").inner_text(), "Illustrative")
+        # Demo: slider drives formula, text and plot; reset restores.
+        demo = gallery.locator("hub-rich[data-type=demo]")
+        self.assertIn("2.35", demo.locator(".rich-demo-text").inner_text())
+        self.assertEqual(demo.locator(".rich-demo-point").count(), 1)
+        demo.locator("input[type=range]").evaluate("n => { n.value = '2'; n.dispatchEvent(new Event('input', {bubbles: true})); }")
+        self.page.wait_for_function("document.querySelector('.rich-demo-text').textContent.includes('4.71')")
+        self.assertIn("2.00", demo.locator(".rich-demo-tex").inner_text())
+        demo.locator("input[type=checkbox]").uncheck()
+        self.page.wait_for_function("document.querySelectorAll('.rich-demo-point').length === 0")
+        demo.get_by_role("button", name="Reset").click()
+        self.page.wait_for_function("document.querySelector('.rich-demo-text').textContent.includes('2.35')")
+        self.assertEqual(demo.locator(".rich-demo-point").count(), 1)
+        # Correspondences: subsampled lines, counts over every match, toggles.
+        corr = gallery.locator("hub-rich[data-type=correspondences]")
+        corr.locator("svg.rich-corr").wait_for()
+        inliers = sum(1 for m in CORR_MATCHES if m[4])
+        self.assertIn(f"Inliers {inliers}", corr.inner_text())
+        self.assertIn(f"{len(CORR_MATCHES)} matches", corr.inner_text())
+        self.assertEqual(corr.locator(".rich-corr-match").count(), 60)
+        corr.get_by_label(re.compile("^Outliers")).uncheck()
+        self.assertEqual(corr.locator(".rich-corr-match.outlier").count(), 0)
+        self.assertEqual(corr.locator(".rich-corr-box rect").count(), 1)
+        corr.get_by_role("button", name="Stacked").click()
+        self.assertEqual(corr.locator(".rich-corr-labels.vertical").count(), 1)
+        if target := os.environ.get("HUB_RICH_SHOTS"):
+            Path(target).mkdir(parents=True, exist_ok=True)
+            for kind in ("tabs", "chart", "details", "figure", "demo", "correspondences"):
+                host = gallery.locator(f"hub-rich[data-type={kind}]").last
+                host.evaluate("n => n.scrollIntoView({block: 'start'})")
+                self.page.evaluate("window.scrollBy(0, -40)")
+                self.page.wait_for_timeout(250)
+                self.page.screenshot(path=f"{target}/visual-{kind}.png")
+
+    def test_expression_evaluator_is_safe(self):
+        self.open_gallery([])
+        result = self.page.evaluate("""() => {
+            const run = (s, env = {}) => { try { return hubRich.compileExpr(s).run(env); } catch (e) { return 'error: ' + e.message; } };
+            return [run('2 + 3 * 4 ^ 2'), run('-x^2', {x: 3}), run('a > 1 ? max(a, 4) : -1', {a: 2}), run('clamp(9, 0, 5)'), run('pi'),
+                    run('constructor'), run('constructor(1)'), run('alert(1)'), run('x.y'), run('1 +'), run('flag * 2', {flag: true})];
+        }""")
+        self.assertEqual(result[:5], [50, -9, 4, 5, 3.141592653589793])
+        self.assertEqual(result[5:10], ['error: unknown name "constructor"', 'error: unknown function "constructor"',
+                                        'error: unknown function "alert"', 'error: unexpected "."', "error: unexpected end"])
+        self.assertEqual(result[10], 2)
 
     def test_chat_flowchart_lr_reads_left_to_right(self):
         chain = ("flowchart LR\n  a[Load imagery] --> b[Tile into crops] --> c[Extract features] --> d[Match descriptors]"
