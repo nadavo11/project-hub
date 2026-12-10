@@ -1,5 +1,7 @@
 # Soft 3D — SoftCache cover (`softcache_soft3d_cover`)
 
+> ⚠ **Secondary alternative, last resort only.** Use an illustration style only when the primary visuals (Mermaid, `figure`, charts/tables, `vc.py` figures, animations) definitely won't suffice. Gate: `SKILL.md` §3a.
+
 Engine `backends/illustration/lib/soft3d.py` (`Soft3D`, vendored unmodified from cloveric/claude-drawing-skill, MIT).
 Regenerate: `TMPDIR=~/.cache/projecthub-visual/tmp ~/.cache/projecthub-visual/venv/bin/python make_softcache_soft3d_cover.py`
 (`--scale 0.5 --ss 1 --no-gif` for a ~15 s preview).

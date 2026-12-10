@@ -1,5 +1,7 @@
 # Lighthouse · elevation & section (blueprint demo)
 
+> ⚠ **Secondary alternative, last resort only.** Use an illustration style only when the primary visuals (Mermaid, `figure`, charts/tables, `vc.py` figures, animations) definitely won't suffice. Gate: `SKILL.md` §3a.
+
 - **Subject:** a generic classic lighthouse. The sheet has a south elevation (banded masonry tower, gallery, 8-bay cast-iron lantern, dome, vane) and section A-A (tapered cut walls, a 7-turn spiral stair around a newel, the watch room, a ladder and the lantern). It also has Detail 1, a round bubble enlarged 2.5× that shows the lantern and Fresnel lens with a collimated beam, a plan at +2.50 with the A-A cut marks, notes, two graphic scales and the title block "LIGHTHOUSE · ELEVATION & SECTION". There is no `vi.badge`.
 - **Background:** full-bleed Prussian-blue ferro-prussiate ground from the engine's print model, with white and pale-cyan linework. The 40-px border strip has a mean RGB of (36.9, 73.6, 135.0), and the corners are about (19, 55, 118).
 - **Accent:** the only warm colour is the lamp. There is an amber glow at the focal point in the elevation, section and detail (screen-composited in a `render()` override). The beam rays and the "BEAM" label use the engine's red-pencil layer, recoloured amber (`blueprint.RED`).

@@ -1,5 +1,7 @@
 # Blueprint — flat-port refraction, section A-A
 
+> ⚠ **Secondary alternative, last resort only.** Use an illustration style only when the primary visuals (Mermaid, `figure`, charts/tables, `vc.py` figures, animations) definitely won't suffice. Gate: `SKILL.md` §3a.
+
 `make_flat_port_blueprint.py` → `flat_port_blueprint.png` (+ `@1100`, `@400`, `.gif`, `.mp4`). Engine: `lib/blueprint.py` (`Blueprint`).
 
 ## When to use it in research

@@ -1,5 +1,7 @@
 # Night Owls — editorial / risograph demo
 
+> ⚠ **Secondary alternative, last resort only.** Use an illustration style only when the primary visuals (Mermaid, `figure`, charts/tables, `vc.py` figures, animations) definitely won't suffice. Gate: `SKILL.md` §3a.
+
 - **Subject:** a reader with round glasses in a coral armchair under an arched floor lamp; arched window with teal night sky,
   crescent moon, stars, rooftops with lit windows and a cat on the sill; book stacks (one with a steaming mug); framed owl print;
   title "Night Owls · reading by lamplight".

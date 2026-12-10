@@ -1,5 +1,7 @@
 # PLAY — soft 3D demo (`play_soft3d`)
 
+> ⚠ **Secondary alternative, last resort only.** Use an illustration style only when the primary visuals (Mermaid, `figure`, charts/tables, `vc.py` figures, animations) definitely won't suffice. Gate: `SKILL.md` §3a.
+
 - **Subject:** toy-like candy still life — puffy extruded "PLAY" (one candy colour per letter, slight lean/turn) on a
   two-tier pink/lilac pearl podium; stacked rounded blocks + ball (left), puck stack (right), a ring lying on the
   floor cradling a yellow ball, capsules and glossy (`candy`) / matte (`satin`) balls scattered in depth.

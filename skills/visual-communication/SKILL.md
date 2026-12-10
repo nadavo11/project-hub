@@ -1,6 +1,6 @@
 ---
 name: visual-communication
-description: Visual judgment and production for research communication. Use whenever a diagram, figure, chart, mathematical illustration, animation, teaser, project thumbnail or interactive demo would explain something better than text: explaining a paper, mechanism, pipeline, transformation or temporal process; presenting results or failures; introducing a project; or when asked to draw, plot, illustrate, animate or visualise. Chooses the cheapest sufficient backend (rich blocks, Mermaid, SVG primitives, matplotlib, animation, Manim, interactive HTML, and seven illustration styles — flat vector, editorial, blueprint, isometric, overlay sheets, geometric/Bauhaus, soft 3D) and mode (QUICK, POLISHED, SHOWCASE), with render, inspect and refine checks and scientific-integrity rules.
+description: Visual judgment and production for research communication. Use whenever a diagram, figure, chart, mathematical illustration, animation, teaser, project thumbnail or interactive demo would explain something better than text: explaining a paper, mechanism, pipeline, transformation or temporal process; presenting results or failures; introducing a project; or when asked to draw, plot, illustrate, animate or visualise. Chooses the cheapest sufficient backend (rich blocks, Mermaid, SVG primitives, matplotlib, animation, Manim, interactive HTML) and mode (QUICK, POLISHED, SHOWCASE), with render, inspect and refine checks and scientific-integrity rules. Also holds seven raster illustration styles (flat vector, editorial, blueprint, isometric, overlay sheets, geometric/Bauhaus, soft 3D) as a SECONDARY, last-resort option, only when no standard visual (Mermaid, figure, chart, vc.py figure, animation) can do the job.
 ---
 
 # Visual communication
@@ -39,11 +39,24 @@ No spec, plan file, Log node or sub-agent for QUICK. POLISHED uses a sub-agent o
 | Parameter intuition (one slider) | `demo` rich block | QUICK |
 | Explorable demo over real data | self-contained HTML (`templates/explorer.html`) shown via `artifact` | POLISHED/SHOWCASE |
 | Feature matches, masks, overlays, poses, maps | `correspondences`, `overlay`, `compare`, `scene3d`, `map` blocks | QUICK |
-| Illustration: cover, report header, engineering sheet, layer build-up, exact geometry poster, diorama | `components/vc_illustrate.py` + one of 7 vendored raster styles (§3a) | POLISHED/SHOWCASE |
+| ⚠ **Secondary, last resort only.** Illustration (cover, report header, engineering sheet, layer build-up, geometry poster, diorama), *only* after the rows above have been considered and definitely won't suffice | `components/vc_illustrate.py` + one of 7 vendored raster styles (§3a, read its gate first) | POLISHED/SHOWCASE |
 
 Details, rejected tools and licences: `backends/README.md`, `references/adoption-matrix.md`.
 
-### 3a. Illustration styles (raster, numpy + Pillow, CPU)
+### 3a. Illustration styles: SECONDARY ALTERNATIVES, last resort only
+
+> **⚠ Secondary alternatives, not a default.** The backends in §3 are the primary tools. Use an
+> illustration style **only when all of the following hold**:
+> 1. you have checked the §3 backends for this intent and they **definitely won't suffice**. A Mermaid
+>    chart, a `figure` SVG, a chart/table, a `vc.py` method figure, a teaser built from real imagery or an
+>    animation cannot convey it;
+> 2. the job is genuinely illustrative (a cover, a report header, a problem setting, a showcase), never
+>    results, never a method figure, never a routine chat answer;
+> 3. the operator asked for it or the deliverable is SHOWCASE-level.
+>
+> An explicit operator request for a specific illustration style satisfies the gate. Otherwise, if any of these
+> fails, do not use an illustration style. In doubt, don't. They are slow (2 s–4 min per render),
+> raster-only, and add no evidence. State in your reply why the primary visuals were not enough.
 
 Seven styles from Claude Drawing (MIT, vendored in `backends/illustration/`), each with a research preset
 (no folds, stains, grime or heavy grain; one accent = `intervene`) and a worked example on real hub material:
@@ -60,7 +73,8 @@ Seven styles from Claude Drawing (MIT, vendored in `backends/illustration/`), ea
 
 Start from the matching example's `make_*.py` and `STYLE.md` (preset parameters, API, failure checklist);
 routing and shared rules: `backends/illustration/README.md`. Illustrations never replace a plot or method
-figure for results; anything schematic carries `vi.badge(..., "illustrative · …")`.
+figure for results; anything schematic carries `vi.badge(..., "illustrative · …")`. Non-research style demos
+(what each engine can look like, on coloured grounds): `examples/illustration/demo/`.
 
 ## 4. Non-negotiable integrity rules
 

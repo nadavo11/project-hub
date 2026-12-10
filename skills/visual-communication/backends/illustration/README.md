@@ -1,4 +1,9 @@
-# Illustration styles
+# Illustration styles: SECONDARY ALTERNATIVES (last resort)
+
+> **⚠ Not a primary backend.** Use these only when the primary visuals (Mermaid, `figure` SVG, charts and tables,
+> `vc.py` method figures and teasers from real imagery, `vc.animate`, explorers) **definitely won't suffice**, the
+> job is genuinely illustrative (cover, header, problem setting, showcase), and it is never results or a routine
+> chat answer. An explicit operator request for a style also qualifies. Full gate: `SKILL.md` §3a. In doubt, don't.
 
 Seven raster illustration engines from [Claude Drawing](https://github.com/cloveric/claude-drawing-skill)
 (MIT, see `NOTICE.md`), pure numpy + Pillow on CPU, driven through `components/vc_illustrate.py`.

@@ -1,5 +1,7 @@
 # Overlay sheets — HSA estrel-2025 as separations on a light box
 
+> ⚠ **Secondary alternative, last resort only.** Use an illustration style only when the primary visuals (Mermaid, `figure`, charts/tables, `vc.py` figures, animations) definitely won't suffice. Gate: `SKILL.md` §3a.
+
 `make_hsa_overlay_sheets.py` → `hsa_overlay_sheets.png` (+ `@1100`, `@400`), `.gif`/`.mp4` (sheets laid down one by one).
 Engine: `backends/illustration/lib/overlay.py` (`Overlay`, `Sheet`), unmodified.
 

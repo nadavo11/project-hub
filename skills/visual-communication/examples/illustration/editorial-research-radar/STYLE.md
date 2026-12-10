@@ -1,5 +1,7 @@
 # Editorial (spot inks · overprint · halftone) — Research Radar header
 
+> ⚠ **Secondary alternative, last resort only.** Use an illustration style only when the primary visuals (Mermaid, `figure`, charts/tables, `vc.py` figures, animations) definitely won't suffice. Gate: `SKILL.md` §3a.
+
 `research_radar_editorial.png` (1920×800, badged *illustrative*), `@1100`, `@400`, draw-on `.gif` / `.mp4` (6 frames).
 Regenerate: `TMPDIR=~/.cache/projecthub-visual/tmp ~/.cache/projecthub-visual/venv/bin/python make_research_radar_editorial.py`
 

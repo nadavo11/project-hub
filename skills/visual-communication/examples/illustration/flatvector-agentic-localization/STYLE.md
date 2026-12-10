@@ -1,5 +1,7 @@
 # Flat vector — "Agentic Localization" cover
 
+> ⚠ **Secondary alternative, last resort only.** Use an illustration style only when the primary visuals (Mermaid, `figure`, charts/tables, `vc.py` figures, animations) definitely won't suffice. Gate: `SKILL.md` §3a.
+
 Engine `lib/flatvector.py` (`FlatVector`): stacked flat layers, lit/shade faces, soft ambient seams, no outlines.
 Output: `agentic_localization_flat.png` (+ `@1100`, `@400`), stage animation `.gif` / `.mp4` (6 stages, 0.47 MB).
 

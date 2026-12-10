@@ -1,5 +1,7 @@
 # Floating island café (isometric 2.5D demo)
 
+> ⚠ **Secondary alternative, last resort only.** Use an illustration style only when the primary visuals (Mermaid, `figure`, charts/tables, `vc.py` figures, animations) definitely won't suffice. Gate: `SKILL.md` §3a.
+
 `make_floating_island_isometric.py` → `floating_island_isometric.png` (1680×1050) plus `@1100` and `@400` previews. Render time is about 5–8 s on CPU. Uses `Isometric(seed=21)` and fixed seeds throughout.
 
 - **Subject:** a toy-like floating island at dusk. It has a grass-topped earth block with layered strata, inverted earth cones underneath, and two tiny rock islets drifting nearby. On top are a cream café with a coral gable roof, warm lit windows (`mat="card"`, so they stay bright under dim light), a striped awning, a "CAFÉ" sign on the gable, and a chimney. Around it are a stone path, a lamp post, a bench, a table with stools, a round pond with lily pads and a rock rim, round, pine and poplar trees, flowering bushes, a small wind turbine (`iso.windmill`) and two pink clouds.

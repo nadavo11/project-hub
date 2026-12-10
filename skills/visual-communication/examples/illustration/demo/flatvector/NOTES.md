@@ -1,5 +1,7 @@
 # Flat vector demo — "Evening at the Lake"
 
+> ⚠ **Secondary alternative, last resort only.** Use an illustration style only when the primary visuals (Mermaid, `figure`, charts/tables, `vc.py` figures, animations) definitely won't suffice. Gate: `SKILL.md` §3a.
+
 - **Subject:** a mountain lake at sunset in a travel-poster flat-vector look: four receding ridge bands (pink → plum →
   violet → indigo), a big low sun with a stepped glow, its light broken into flat dashes on the water, mirrored ridges,
   dark pine silhouettes framing both shores, a small cabin with one lit window, five birds, a short spaced title.

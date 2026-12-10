@@ -1,5 +1,7 @@
 # ISLAND OF LAYERS — overlay-sheets demo
 
+> ⚠ **Secondary alternative, last resort only.** Use an illustration style only when the primary visuals (Mermaid, `figure`, charts/tables, `vc.py` figures, animations) definitely won't suffice. Gate: `SKILL.md` §3a.
+
 `make_island_overlay.py` → `island_overlay.png` (1600×1000) + `@1100` / `@400` previews, `island_overlay.gif`
 (12 frames at 960 px: lamp warms up, then each sheet is lifted in and laid down; the title film is left slightly askew).
 

@@ -1,5 +1,7 @@
 # Geometric / Bauhaus — Householder reflection (exact geometry, to scale)
 
+> ⚠ **Secondary alternative, last resort only.** Use an illustration style only when the primary visuals (Mermaid, `figure`, charts/tables, `vc.py` figures, animations) definitely won't suffice. Gate: `SKILL.md` §3a.
+
 Engine: `backends/illustration/lib/bauhaus.py` (class `Bauhaus`), wrapped by `ExactBauhaus` in `make_householder_geometric.py`.
 Output: `householder_geometric.png` (+ `@1100`, `@400`), `householder_geometric.gif` / `.mp4` (grid → x → mirror → reflection → invariant circle → legend).
 Regenerate: `TMPDIR=~/.cache/projecthub-visual/tmp ~/.cache/projecthub-visual/venv/bin/python make_householder_geometric.py`

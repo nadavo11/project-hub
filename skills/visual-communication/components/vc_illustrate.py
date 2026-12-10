@@ -1,4 +1,7 @@
-"""Illustration styles for research communication (raster, numpy + Pillow, CPU, seeded).
+"""SECONDARY / LAST RESORT: use only when the primary visuals (Mermaid, figure, charts, vc.py, vc.animate)
+definitely won't suffice; see SKILL.md §3a gate.
+
+Illustration styles for research communication (raster, numpy + Pillow, CPU, seeded).
 
 Wraps seven engines vendored from cloveric/claude-drawing-skill (MIT, see backends/illustration/NOTICE.md):
 flatvector, editorial, blueprint, isometric, overlay, bauhaus, soft3d. The engines draw; this module adds what a

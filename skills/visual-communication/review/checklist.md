@@ -42,6 +42,8 @@ Further failures found by the independent review (`examples/REVIEW.md`):
 - unstated geometry conventions (where Z is measured from).
 
 Illustration styles (`backends/illustration/`), found while building `examples/illustration/`:
+
+- **illustration style used where a primary visual would do** (Mermaid, `figure`, chart, `vc.py` figure, animation): reject; styles are secondary, last-resort alternatives (`SKILL.md` §3a gate);
 - ageing effects left on (folds, stains, grime, tack holes, heavy grain, mis-registration): switch them off in a subclass;
 - GIF quantisation turning a thin accent (blueprint redline) grey: reserve palette entries for the accent;
 - stacked translucent sheets going grey: keep frost ≤ 0.01 and ≤ 5 sheets;

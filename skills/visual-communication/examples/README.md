@@ -15,7 +15,9 @@ directory with `PY=~/.cache/projecthub-visual/venv/bin/python`.
 
 The independent before/after critique, with scores and defects, is in [REVIEW.md](REVIEW.md).
 
-## Illustration styles (`illustration/`)
+## Illustration styles (`illustration/`): secondary alternatives, last resort only
+
+> ⚠ Use only when the primary visuals above definitely won't suffice (gate: `SKILL.md` §3a).
 
 One worked example per vendored Claude Drawing style (`backends/illustration/`), each with `make_*.py` (seeded),
 PNG + `@1100`/`@400` previews, a staged GIF + MP4 and a `STYLE.md` (research preset, API, failure checklist).
@@ -44,7 +46,7 @@ PNG + `@1100`/`@400` previews, a staged GIF + MP4 and a `STYLE.md` (research pre
   a sandboxed iframe with no network, so every asset is inlined.
 - **GIFs:** use `images`. There is no native video block, so wrap MP4 files in the HTML player.
 
-### Style demos (no research content)
+### Style demos (no research content; secondary, last-resort styles, see `SKILL.md` §3a)
 
 `examples/illustration/demo/<style>/` holds one standalone portfolio piece per style, each on a full-bleed coloured
 ground (no white paper): lighthouse blueprint, island overlay map, Bauhaus jazz poster, isometric floating café,

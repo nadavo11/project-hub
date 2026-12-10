@@ -1,5 +1,7 @@
 # Isometric 2.5D diorama — aerial cross-view localization
 
+> ⚠ **Secondary alternative, last resort only.** Use an illustration style only when the primary visuals (Mermaid, `figure`, charts/tables, `vc.py` figures, animations) definitely won't suffice. Gate: `SKILL.md` §3a.
+
 `make_drone_ortho_isometric.py` → `drone_ortho_isometric.png` (+ `@1100`, `@400`, `.gif`, `.mp4`).
 Engine: `backends/illustration/lib/isometric.py` (`Isometric`, ray-traced analytic solids, soft sun, AO).
 
