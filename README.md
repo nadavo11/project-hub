@@ -166,7 +166,7 @@ agent_worker.py  coordinator that runs agent turns (Copilot over ACP, other CLIs
 acp_client.py    stdlib Agent Client Protocol client
 hub_mcp.py       hub tools for agents (Log, links, waits, background runs, notify, GPU, component validation)
 rich_components.py  server-side validator for chat rich components (shares static/rich-schema.json)
-agent_presentation.md  communication guide appended to agent prompts; skills/ holds projecthub-presentation
+agent_presentation.md  communication guide appended to agent prompts; skills/ holds projecthub-presentation (rich blocks) and visual-communication (figures, teasers, animations, demos)
 launch.py        start service + open browser
 static/          index.html, app.js (projects), projects-layout.js/css (reorder + archive), workspace.js (chat/notes/tasks), agent-chat.js, markdown.js (safe md + math renderer), rich.js + diagram.js (rich components), CSS, vendor/ (incl. mermaid, three)
 systemd/         unit templates used by install.sh

@@ -141,6 +141,9 @@ No data for a visual → say so; never draw invented numbers.
 **figure** is a precise vector drawing written as inline SVG, shown as an inert image (click to enlarge).
 - `svg`* (`<svg …>…</svg>`, ≤150 KB): use explicit colours, a `viewBox`, and the system font.
 - `alt`, `background` none|paper|dark [none], `max_height`, `illustrative`.
+- For method figures, teasers, thumbnails, animations (MP4/GIF/HTML player) and explorable demos, use the
+  `visual-communication` skill (`skills/visual-communication/SKILL.md`). It covers backend choice, SVG
+  primitives with LaTeX, render-and-inspect checks and the house style.
 
 **demo** is an interactive explainer without code: controls drive templates.
 - `params`* (1–8): `{id*, label, control range|select|toggle [range], min, max, step, value, unit, options [{value*, label}]}`.
@@ -152,7 +155,7 @@ No data for a visual → say so; never draw invented numbers.
 
 **correspondences** draws matches between two images.
 - `left`* and `right`*: `{src*, label, caption, alt}`.
-- `matches`: `[x1, y1, x2, y2]` or `[x1, y1, x2, y2, inlier]` (≤5000); `max_lines` [400] caps drawn lines, counts use all.
+- `matches`: `[x1, y1, x2, y2]` or `[x1, y1, x2, y2, inlier]` (≤5000); `max_lines` [400] caps drawn lines, counts use all. For legibility, set `max_lines` to 40–80; denser line sets render as an unreadable mat.
 - `coords` pixels|normalized [pixels], `layout` horizontal|vertical, `keypoints {left, right}`, `boxes {left, right}` with `[{box*: [x, y, w, h], label, colour}]`.
 
 **scene3d** is an interactive WebGL view (orbit, pan, zoom, layer toggles), loaded when scrolled into view.

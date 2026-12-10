@@ -1,0 +1,80 @@
+<!doctype html>
+<!-- Template: self-contained explorer. Build script fills {{role}} colours from tokens.json, {{ORTHO}} and {{DATA}} (see examples/pilot-e-explorer/build_explorer.py). Inline every asset: the artifact iframe has no network. -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HSA geolocation explorer · test split</title>
+<style>
+:root{--bg:{{bg}};--panel:{{panel}};--edge:{{panel_edge}};--ink:{{ink}};--muted:{{muted}};--faint:{{faint}};--rule:{{rule}};
+--truth:{{truth}};--int:{{intervene}};--err:{{error}};--ok:{{fresh}}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 Inter,system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+header{padding:14px 18px 8px;display:flex;gap:18px;align-items:baseline;flex-wrap:wrap}
+h1{font-size:17px;margin:0;font-weight:600}.sub{color:var(--muted);font-size:13px}
+.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:0 18px 10px}
+.seg{display:inline-flex;border:1px solid var(--edge);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:var(--panel);color:var(--ink);font:inherit;padding:5px 11px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+select{font:inherit;padding:4px 6px;border:1px solid var(--edge);border-radius:8px;background:var(--panel);color:var(--ink)}
+main{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(300px,1fr);gap:14px;padding:0 18px 16px}
+.card{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:10px}
+.card h2{font-size:13px;margin:0 0 8px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+#map{width:100%;display:block;border-radius:6px;cursor:crosshair}
+.row{display:flex;gap:12px}.q{width:46%;flex:none}.q img{width:100%;border-radius:6px;display:block;border:1px solid var(--edge)}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+td,th{padding:5px 6px;border-bottom:1px solid var(--rule);text-align:left}th{color:var(--muted);font-weight:500;font-size:12px}
+td.n{text-align:right}tr.sel{background:color-mix(in srgb,var(--int) 10%,transparent)}tr{cursor:pointer}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+.ok{color:var(--ok);font-weight:600}.no{color:var(--err);font-weight:600}
+.agg{display:grid;grid-template-columns:auto 1fr auto;gap:4px 8px;align-items:center;font-size:13px}
+.agg .b{height:9px;border-radius:4px;background:var(--rule);position:relative}.agg .b i{position:absolute;inset:0 auto 0 0;border-radius:4px}
+.note{color:var(--muted);font-size:12px;margin-top:8px}kbd{border:1px solid var(--edge);border-radius:4px;padding:0 4px;font:12px inherit}
+@media (max-width:820px){main{grid-template-columns:1fr}}
+</style></head><body>
+<header><h1>Where was this photo taken? · HSA test split</h1>
+<span class="sub">16 episodes × 2 query years · truth hidden from methods · success = top-1 within 25 m · data: per_episode.json (log#21)</span></header>
+<div class="bar">
+ <label>Episode <select id="ep"></select></label>
+ <span class="seg" id="year"><button data-y="2011">2011 photo</button><button data-y="2025">2025 photo</button></span>
+ <span class="seg" id="show"><button data-s="one">selected method</button><button data-s="all">all methods</button></span>
+ <span class="sub"><kbd>←</kbd><kbd>→</kbd> episode · <kbd>Y</kbd> year · click a row to select a method</span>
+</div>
+<main>
+ <section class="card"><h2>2025 orthophoto (2048 px, 0.2 m/px; shown at ½)</h2><canvas id="map" width="1024" height="1024"></canvas>
+  <div class="note"><span class="dot" style="background:var(--truth)"></span>truth centre with 25 m circle · coloured markers: top-1 guess · white rings: other test episodes · ✕ = miss</div></section>
+ <section style="display:flex;flex-direction:column;gap:14px">
+  <div class="card"><h2>Query and zoom</h2><div class="row"><div class="q"><img id="qimg" alt="query photo"><div class="note" id="qcap"></div></div>
+   <div class="q"><canvas id="zoom" width="300" height="300" style="width:100%;border-radius:6px;border:1px solid var(--edge)"></canvas><div class="note">orthophoto zoom around truth (±60 m)</div></div></div></div>
+  <div class="card"><h2>Top-1 per method</h2><table><thead><tr><th>Method</th><th class="n">error (m)</th><th class="n">truth rank</th><th>≤25 m</th></tr></thead><tbody id="tb"></tbody></table></div>
+  <div class="card"><h2>All 16 episodes, this year · success@25 m</h2><div class="agg" id="agg"></div></div>
+ </section>
+</main>
+<script>
+const C={{DATA}};const ortho=new Image();ortho.src="{{ORTHO}}";
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let st={ep:0,year:2011,m:"b3",show:"one"};
+const $=id=>document.getElementById(id),S=1024/C.size,R=C.radius_m/C.mpp;
+C.episodes.forEach((e,i)=>$("ep").add(new Option(`${e.id} (${e.quadrant})`,i)));
+function seg(id,key,attr){document.querySelectorAll(`#${id} button`).forEach(b=>{b.onclick=()=>{st[key]=isNaN(+b.dataset[attr])?b.dataset[attr]:+b.dataset[attr];draw()}})}
+seg("year","year","y");seg("show","show","s");$("ep").onchange=e=>{st.ep=+e.target.value;draw()};
+document.addEventListener("keydown",e=>{if(e.key==="ArrowRight")st.ep=(st.ep+1)%C.episodes.length;else if(e.key==="ArrowLeft")st.ep=(st.ep+C.episodes.length-1)%C.episodes.length;else if(e.key.toLowerCase()==="y")st.year=st.year===2011?2025:2011;else return;draw()});
+function marker(g,x,y,col,ok,r,lab){g.beginPath();g.arc(x,y,r+2,0,7);g.fillStyle="#111";g.fill();g.beginPath();g.arc(x,y,r,0,7);g.fillStyle=col;g.fill();g.lineWidth=2;g.strokeStyle="#fff";g.stroke();
+ if(lab){g.font="600 15px Inter,system-ui,sans-serif";g.lineWidth=4;g.strokeStyle="rgba(0,0,0,.8)";g.strokeText(lab,x+r+5,y+5);g.fillStyle="#fff";g.fillText(lab,x+r+5,y+5)}
+ if(!ok){g.strokeStyle=col;g.lineWidth=2.5;g.beginPath();g.moveTo(x-r-4,y-r-4);g.lineTo(x+r+4,y+r+4);g.moveTo(x+r+4,y-r-4);g.lineTo(x-r-4,y+r+4);g.stroke()}}
+function draw(){
+ const e=C.episodes[st.ep],res=e.res[st.year];$("ep").value=st.ep;
+ document.querySelectorAll("#year button").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.y===st.year));
+ document.querySelectorAll("#show button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.s===st.show));
+ const g=$("map").getContext("2d");g.drawImage(ortho,0,0,1024,1024);g.fillStyle="rgba(15,20,30,.28)";g.fillRect(0,0,1024,1024);
+ C.episodes.forEach(o=>{g.beginPath();g.arc(o.centre[0]*S,o.centre[1]*S,5,0,7);g.lineWidth=2;g.strokeStyle="rgba(255,255,255,.85)";g.stroke()});
+ const [cx,cy]=e.centre;g.beginPath();g.arc(cx*S,cy*S,R*S,0,7);g.fillStyle="rgba(0,0,0,.0)";g.lineWidth=5;g.strokeStyle="#fff";g.stroke();g.lineWidth=3;g.strokeStyle=css("--truth");g.stroke();
+ g.beginPath();g.arc(cx*S,cy*S,5,0,7);g.fillStyle=css("--truth");g.fill();
+ const ms=st.show==="all"?C.methods:C.methods.filter(m=>m.key===st.m);
+ ms.forEach(m=>{const r=res[m.key];g.setLineDash([5,5]);g.strokeStyle=m.color;g.lineWidth=2;g.beginPath();g.moveTo(cx*S,cy*S);g.lineTo(r.x*S,r.y*S);g.stroke();g.setLineDash([]);marker(g,r.x*S,r.y*S,m.color,r.ok,7,m.short)});
+ const z=$("zoom").getContext("2d"),half=60/C.mpp,k=300/(2*half);z.drawImage(ortho,(cx-half)*S,(cy-half)*S,2*half*S,2*half*S,0,0,300,300);
+ z.beginPath();z.arc(150,150,R*k,0,7);z.lineWidth=2.5;z.strokeStyle=css("--truth");z.stroke();
+ ms.forEach(m=>{const r=res[m.key],x=150+(r.x-cx)*k,y=150+(r.y-cy)*k;if(x>-10&&x<310&&y>-10&&y<310)marker(z,x,y,m.color,r.ok,6)});
+ $("qimg").src=e.queries[st.year];$("qcap").textContent=`${st.year} photo · 400×400 px crop (80 m) · north-up`;
+ $("tb").innerHTML=C.methods.map(m=>{const r=res[m.key];return `<tr data-k="${m.key}" class="${m.key===st.m?"sel":""}"><td><span class="dot" style="background:${m.color}"></span><b>${m.short}</b> ${m.name}</td><td class="n">${r.err.toFixed(1)}</td><td class="n">${r.rank??"–"}</td><td class="${r.ok?"ok":"no"}">${r.ok?"✓":"✗"}</td></tr>`}).join("");
+ document.querySelectorAll("#tb tr").forEach(t=>t.onclick=()=>{st.m=t.dataset.k;st.show="one";draw()});
+ $("agg").innerHTML=C.methods.map(m=>{const n=C.episodes.filter(o=>o.res[st.year][m.key].ok).length;return `<span><span class="dot" style="background:${m.color}"></span>${m.short}</span><span class="b"><i style="width:${n/16*100}%;background:${m.color}"></i></span><span>${n}/16</span>`}).join("");
+}
+ortho.onload=draw;
+</script></body></html>
