@@ -135,6 +135,58 @@ class WorkspaceBrowserTests(unittest.TestCase):
         popup.wait_for_url(self.url + "/prior-art/")
         self.assertEqual(popup.title(), "Research fixture")
 
+    def card_ids(self, selector):
+        return self.page.eval_on_selector_all(
+            f"{selector} > .card[data-project-id]", "nodes => nodes.map(n => n.dataset.projectId)")
+
+    def test_projects_reorder_archive_restore_and_persist(self):
+        self.page.goto(self.url + "/#projects")
+        self.page.locator(".card[data-project-id]").first.wait_for()
+        start = self.card_ids("#projectsGrid")
+        self.assertEqual(len(start), 6)
+        # Keyboard reorder from the grip: Alt+Arrow moves the card and keeps focus on it.
+        first = self.page.locator(f"[data-project-id='{start[0]}']")
+        first.hover()
+        grip = first.locator(".card-grip")
+        grip.focus()
+        self.page.keyboard.press("Alt+ArrowRight")
+        self.assertEqual(self.card_ids("#projectsGrid")[:2], [start[1], start[0]])
+        # Pointer drag of a card's grip onto the archive shelf archives it.
+        moving = self.page.locator(f"[data-project-id='{start[2]}']")
+        moving.hover()
+        box = moving.locator(".card-grip").bounding_box()
+        self.page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        self.page.mouse.down()
+        self.page.mouse.move(box["x"] + 10, box["y"] + 30, steps=4)
+        dock = self.page.locator("#archiveDock")
+        self.wait_until(lambda: dock.evaluate("n => getComputedStyle(n).opacity") == "1")
+        self.page.wait_for_timeout(450)  # the dock finishes sliding in
+        target = dock.bounding_box()
+        self.page.mouse.move(target["x"] + target["width"] / 2, target["y"] + target["height"] / 2, steps=12)
+        for nudge in range(40):  # native drag events tick about every 50 ms; keep moving until over the dock
+            self.page.mouse.move(target["x"] + target["width"] / 2 + nudge % 3, target["y"] + target["height"] / 2 + nudge % 2)
+            self.page.wait_for_timeout(50)
+            if dock.locator(".card-ghost").count():
+                break
+        self.page.mouse.up()
+        self.wait_until(lambda: self.card_ids("#archivedGrid") == [start[2]])
+        # Archive button, undo, then the layout survives a reload.
+        self.page.locator(f"[data-project-id='{start[3]}'] .card-archive").click(force=True)
+        self.wait_until(lambda: self.card_ids("#archivedGrid") == [start[2], start[3]])
+        self.page.locator("#layoutToast .toast-action").click()
+        self.wait_until(lambda: self.card_ids("#archivedGrid") == [start[2]])
+        self.page.reload()
+        self.page.locator(".card[data-project-id]").first.wait_for()
+        self.assertEqual(self.card_ids("#archivedGrid"), [start[2]])
+        self.assertEqual(self.card_ids("#projectsGrid")[:2], [start[1], start[0]])
+        self.assertNotIn(start[2], self.card_ids("#projectsGrid"))
+        self.assertEqual(self.page.locator("#archiveCount").inner_text(), "1")
+        # Restore from the shelf.
+        self.page.locator("#archiveToggle").click()
+        self.page.locator(f"[data-project-id='{start[2]}'] .card-archive").click(force=True)
+        self.wait_until(lambda: self.card_ids("#archivedGrid") == [])
+        self.assertIn(start[2], self.card_ids("#projectsGrid"))
+
     def test_research_radar_card_opens_its_registered_address(self):
         radar_url = "http://127.0.0.1:8776/"
         self.context.route(radar_url, lambda route: route.fulfill(

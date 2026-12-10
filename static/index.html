@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="issues.css">
     <link rel="stylesheet" href="log.css">
     <link rel="stylesheet" href="rich.css">
+    <link rel="stylesheet" href="projects-layout.css">
     <link rel="stylesheet" href="vendor/katex/katex.min.css">
 </head>
 <body>
@@ -93,6 +94,16 @@
                 <div class="card skeleton" aria-hidden="true"><div class="card-skeleton"></div></div>
                 <div class="card skeleton" aria-hidden="true"><div class="card-skeleton"></div></div>
             </div>
+            <section class="archive-shelf" id="archiveShelf" aria-labelledby="archiveToggle" hidden>
+                <button class="archive-toggle" id="archiveToggle" type="button" aria-expanded="false" aria-controls="archivedGrid">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 5h18v4H3zM5 9v10h14V9M10 13h4"/></svg>
+                    <span class="archive-label">Archived</span><span class="archive-count" id="archiveCount">0</span>
+                    <svg class="archive-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+                </button>
+                <div class="projects-grid archived-grid" id="archivedGrid" data-empty-hint="Drop a project here to archive it"></div>
+            </section>
+            <div class="archive-dock" id="archiveDock" aria-hidden="true"></div>
+            <div class="layout-toast" id="layoutToast" role="status" aria-live="polite" aria-atomic="true"></div>
         </main>
 
         <main class="ws" id="tab-workspace" data-detail="false" aria-label="Workspace" tabindex="-1" hidden>
@@ -141,6 +152,9 @@
     <script src="app.js"></script>
     <script src="chrome.js"></script>
     <script src="projects.js"></script>
+    <script src="vendor/sortable/Sortable.min.js"></script>
+    <script src="vendor/confetti/confetti.browser.js"></script>
+    <script src="projects-layout.js"></script>
     <script src="vendor/katex/katex.min.js"></script>
     <script src="diagram.js"></script>
     <script src="rich.js"></script>

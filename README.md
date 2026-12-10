@@ -61,6 +61,7 @@ The workspace itself (chat, notes, tasks, issues, launcher) needs no agent at al
 
 ## Features
 
+- **Projects** – launcher cards you can arrange: drag a card by its grip (or Alt+arrow keys on the focused grip) to reorder, and archive projects you are not using. While dragging, a "Drop here to archive" dock slides up; archived cards sit on a collapsible shelf, restore with a small confetti burst, and every archive has Undo. Layout is a per-browser preference (`localStorage`). Drag and drop uses [SortableJS](https://github.com/SortableJS/Sortable) (MIT) and the burst [canvas-confetti](https://github.com/catdad/canvas-confetti) (ISC), both vendored in `static/vendor/`.
 - **Chat** – channels with drafts, an outbox that survives reloads, unread badges. Reorder channels by drag, ⋯ menu or Alt+↑/↓; archive channels into a collapsible Archived group (undoable); collapse the sidebar to a rail with ⌘/Ctrl+B. The topbar and chat bars slim down while you read history and unfold on hover. Agent and user messages render markdown (`**bold**`, `# headings`, lists, code, links) and math (`$E=mc^2$`, `$$\frac{a}{b}$$`).
 - **Notes** – markdown with preview, autosave, conflict detection so two people never silently overwrite each other.
 - **Tasks** – lists with progress, priority stars, undo and clear-completed.
@@ -165,7 +166,7 @@ hub_mcp.py       hub tools for agents (Log, links, waits, background runs, notif
 rich_components.py  server-side validator for chat rich components (shares static/rich-schema.json)
 agent_presentation.md  communication guide appended to agent prompts; skills/ holds projecthub-presentation
 launch.py        start service + open browser
-static/          index.html, app.js (projects), workspace.js (chat/notes/tasks), agent-chat.js, markdown.js (safe md + math renderer), rich.js + diagram.js (rich components), CSS, vendor/
+static/          index.html, app.js (projects), projects-layout.js/css (reorder + archive), workspace.js (chat/notes/tasks), agent-chat.js, markdown.js (safe md + math renderer), rich.js + diagram.js (rich components), CSS, vendor/
 systemd/         unit templates used by install.sh
 test_*.py        unit and browser tests
 ```

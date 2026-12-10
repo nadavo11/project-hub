@@ -1186,6 +1186,8 @@ class Handler(BaseHTTPRequestHandler):
                 ),
                 "/notify.js": (ROOT / "static/notify.js", "text/javascript; charset=utf-8"),
                 "/projects.js": (ROOT / "static/projects.js", "text/javascript; charset=utf-8"),
+                "/projects-layout.js": (ROOT / "static/projects-layout.js", "text/javascript; charset=utf-8"),
+                "/projects-layout.css": (ROOT / "static/projects-layout.css", "text/css; charset=utf-8"),
                 "/issues.js": (ROOT / "static/issues.js", "text/javascript; charset=utf-8"),
                 "/issues.css": (ROOT / "static/issues.css", "text/css; charset=utf-8"),
                 "/log.js": (ROOT / "static/log.js", "text/javascript; charset=utf-8"),

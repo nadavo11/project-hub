@@ -45,6 +45,8 @@ Also `GET /api/health` and `GET /api/projects`, `POST /api/projects/<id>/launch`
 
 Each card is a `ManagedApp`: it health-checks a local port, and on click starts the project (optionally via a systemd user unit), waits for it to be healthy, then returns its URL. It never stops a process it did not start.
 
+**Arranging cards.** `static/projects-layout.js` adds a grip and an archive button to each card that `app.js` renders (it listens for the `projects:rendered` event). Order and archived ids are stored in `localStorage` under `hub:projects-layout`; they are cosmetic, so a project missing from the stored order is appended and an unknown id is ignored. Drag and drop is SortableJS with two lists (grid and archive shelf) and a fixed drop dock that is visible while dragging; keyboard users reorder with Alt+arrows on the grip. Archiving never stops a running project. Vendored: `static/vendor/sortable/` (MIT) and `static/vendor/confetti/` (ISC).
+
 ## Research log
 
 The **Log** tab (`#log`, `#log/<n>`, `#log/protocol`, `static/log.js`) is a research knowledge graph: what we built, what we learned, why we decided, and where a method can be changed or broken. What agents must write, and how, is defined in [RESEARCH_LOG_PROTOCOL.md](RESEARCH_LOG_PROTOCOL.md) (served at `GET /api/log/protocol`). `log.LogStore` persists entries in `data/log.json` (atomic write, `.bak`, lock, size caps), like issues.

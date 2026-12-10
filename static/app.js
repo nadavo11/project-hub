@@ -286,7 +286,8 @@ function render() {
         const failed = errors.get(project.id);
         const effective = launching ? 'starting' : failed ? 'error' : project.state;
         nodes.card.dataset.state = effective;
-        nodes.card.className = `card${effective === 'unavailable' ? ' disabled' : ''}${launching ? ' launching' : ''}`;
+        nodes.card.classList.toggle('disabled', effective === 'unavailable');
+        nodes.card.classList.toggle('launching', launching);
         nodes.title.textContent = project.name;
         nodes.description.textContent = project.description;
         nodes.badge.className = `card-state ${effective}`;
@@ -306,6 +307,7 @@ function render() {
         nodes.link.setAttribute('aria-label', `Open ${project.name} in a new tab`);
         nodes.link.hidden = !connected || effective !== 'ready' || !manualLinks.has(project.id);
     }
+    document.dispatchEvent(new Event('projects:rendered'));
 }
 
 function waitingMessage(tab, message) {
