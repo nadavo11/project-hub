@@ -18,6 +18,7 @@ import uuid
 import projects as hub_projects
 import watches as waiters
 import workflow_hub
+import secret_redaction
 from log import wants_log_reminder
 
 
@@ -501,7 +502,7 @@ class AgentStore:
 
     @contextmanager
     def connect(self):
-        db = sqlite3.connect(self.path, timeout=10)
+        db = sqlite3.connect(self.path, timeout=10, factory=secret_redaction.RedactingConnection)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         try:
@@ -1168,6 +1169,11 @@ class AgentStore:
             entry.update(COMMAND_SUPPORT.get(name, {"support": "prompt"}) if source == "runtime"
                          else {"support": "prompt"})
             result.append(entry)
+        project_dir = hub_projects.project_directory(thread.get("project") or "") or None
+        for entry in workflow_hub.project_commands(project_dir):
+            if entry["name"] not in seen:
+                seen.add(entry["name"])
+                result.append(entry)
         for name, spec in HUB_COMMANDS.items():
             if name not in seen:
                 result.append({"name": name, "source": "hub", **spec})
@@ -1225,7 +1231,7 @@ class AgentStore:
         with self.transaction() as db:
             previous = db.execute("SELECT * FROM messages WHERE nonce=?", (nonce,)).fetchone()
             if previous:
-                if previous["thread"] != thread_id or previous["text"] != content:
+                if previous["thread"] != thread_id or previous["text"] != secret_redaction.redact(content):
                     raise AgentConflict("This request ID was already used for a different message.")
                 return dict(previous)
             thread = self._thread(db, thread_id)

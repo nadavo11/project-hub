@@ -93,6 +93,22 @@ class RouterTests(unittest.TestCase):
         override = router.route("migrate the loader", mode="software", previous=state, spec="specs/001-x")
         self.assertEqual(router.next_state(state, override)["spec"], "")
 
+    def test_project_skills_are_discovered_as_commands_and_dot_names_map_to_them(self):
+        with tempfile.TemporaryDirectory() as root:
+            skill = Path(root) / ".github" / "skills" / "speckit-research-explore"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("---\nname: speckit-research-explore\ndescription: 'Lightweight exploratory\n"
+                                            "  research: a bounded pilot'\nmetadata:\n  author: x\n---\n$ARGUMENTS\n")
+            commands = workflow_hub.project_commands(root)
+        self.assertEqual([(c["name"], c["description"], c["hint"]) for c in commands],
+                         [("speckit-research-explore", "Lightweight exploratory research: a bounded pilot", "[arguments]")])
+        names = {"speckit-research-explore", "speckit-plan"}
+        self.assertEqual(workflow_hub.normalize_command("/speckit.research.explore try X", names),
+                         "/speckit-research-explore try X")
+        self.assertEqual(workflow_hub.normalize_command("/speckit.plan", names), "/speckit-plan")
+        self.assertEqual(workflow_hub.normalize_command("/speckit.unknown x", names), "/speckit.unknown x")
+        self.assertEqual(workflow_hub.normalize_command("see /speckit.plan", names), "see /speckit.plan")
+
     def test_speckit_commands_route_by_namespace(self):
         self.assertEqual(router.route("/speckit-plan", command="speckit-plan").mode, "software")
         self.assertEqual(router.route("", command="speckit-research-explore").variant, "exploratory")
@@ -169,7 +185,9 @@ class AgentNativeTests(unittest.TestCase):
         decision, block = self.decide("Migrate the results storage to a new database schema")
         self.assertEqual((decision.mode, decision.source, decision.mandatory), ("direct", "agent", []))
         self.assertEqual(decision.advisory["mode"], "software")        # recorded, never shown
-        self.assertIn("YOU DECIDE", block)
+        self.assertIn("Direct first", block)
+        self.assertIn("ask one concise question", block)
+        self.assertNotIn("WORKFLOW-MODE", block)
         self.assertNotIn("Software (auto", block)
         # Without a marker the turn stays Direct; with one the agent's choice becomes the thread's workflow.
         self.assertIsNone(workflow_hub.after_turn(None, decision, "done")[0])
@@ -180,13 +198,36 @@ class AgentNativeTests(unittest.TestCase):
         state = {"mode": "research", "variant": "confirmatory", "spec": "specs/x"}
         decision, block = self.decide("go on", state)
         self.assertEqual((decision.mode, decision.resume, decision.spec), ("research", True, "specs/x"))
-        self.assertIn("active workflow: RESEARCH (confirmatory), spec `specs/x`", block)
+        self.assertIn("active research workflow (confirmatory) with spec `specs/x`", block)
         self.assertEqual(workflow_hub.after_turn(state, decision, "progress")[0]["mode"], "research")
+
+    def test_invisible_marker_and_new_spec_directory_bind_without_visible_markers(self):
+        decision, _ = self.decide("Add an export feature")
+        state, _ = workflow_hub.after_turn(None, decision, "Done.\n<!-- workflow: research (exploratory) -->")
+        self.assertEqual((state["mode"], state["variant"]), ("research", "exploratory"))
+        self.assertEqual(workflow_hub.strip_telemetry("Done.\n<!-- workflow: research -->\nNext."), "Done.\nNext.")
+        with tempfile.TemporaryDirectory() as root:
+            since = os.path.getmtime(root) - 1
+            spec = Path(root) / "specs" / "001-export"
+            spec.mkdir(parents=True)
+            (spec / "spec.md").write_text("# Export\n")
+            state, _ = workflow_hub.after_turn(None, decision, "Spec drafted.", root, since)
+            self.assertEqual((state["mode"], state["spec"]), ("software", "specs/001-export"))
+            # Only a directory started during this turn binds; an older one does not.
+            self.assertIsNone(workflow_hub.after_turn(None, decision, "ok", root, since + 3600)[0])
 
     def test_explicit_choice_is_honoured_without_rule_escalation(self):
         decision, block = self.decide("drop the legacy table", workflow="direct")
         self.assertEqual((decision.mode, decision.source), ("direct", "override"))
         self.assertIn("WORKFLOW: DIRECT", block)
+
+
+class AcpPolicyArgsTests(unittest.TestCase):
+    def test_native_sandbox_and_deny_rules_are_opt_in(self):
+        from agent_worker import acp_policy_args
+        self.assertEqual(acp_policy_args({}), [])
+        self.assertEqual(acp_policy_args({"HUB_ACP_SANDBOX": "1", "HUB_ACP_DENY_TOOLS": "shell(git push); write(.env)"}),
+                         ["--sandbox", "--deny-tool", "shell(git push)", "--deny-tool", "write(.env)"])
 
 
 class GuardTests(unittest.TestCase):

@@ -116,13 +116,113 @@ def valid_spec(project_dir, spec):
     return str(path.relative_to(root))
 
 
-def after_turn(state, decision, reply, project_dir=None):
-    """New thread state and the agent's accepted correction (Decision or None) after a completed turn."""
+TELEMETRY = re.compile(r"^[ \t]*<!--\s*workflow(?:-spec)?:[^\n]*?-->[ \t]*\n?", re.M | re.I)
+
+
+def strip_telemetry(reply):
+    """Remove invisible workflow telemetry lines before a reply is shown or stored."""
+    return TELEMETRY.sub("", reply).rstrip() if isinstance(reply, str) else reply
+
+
+SKILL_DIRS = (".github/skills", ".claude/skills", ".agents/skills")
+COMMAND_NAME = re.compile(r"^[A-Za-z0-9][\w.-]{0,63}$")
+
+
+def _frontmatter(text):
+    """Flat `key: value` pairs of a SKILL.md front matter (quoted and folded values; nested maps ignored)."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}
+    out, key = {}, None
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        match = re.match(r"^([A-Za-z][\w-]*):\s*(.*)$", line)
+        if match:
+            key, value = match.group(1).lower(), match.group(2).strip()
+            out[key] = value
+        elif key and line.startswith((" ", "\t")) and out.get(key) not in (None, ""):
+            out[key] += " " + line.strip()
+        elif key and line.startswith((" ", "\t")):
+            key = None
+    return {k: v.strip().strip("'\"").replace("''", "'") for k, v in out.items()}
+
+
+def project_commands(project_dir):
+    """Slash commands installed in a project as agent skills (e.g. Spec Kit's /speckit-*), read from disk."""
+    if not project_dir:
+        return []
+    found = {}
+    for folder in SKILL_DIRS:
+        root = Path(project_dir) / folder
+        if not root.is_dir():
+            continue
+        for path in sorted(root.glob("*/SKILL.md")):
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")[:20000]
+            except OSError:
+                continue
+            meta = _frontmatter(text)
+            name = meta.get("name") or path.parent.name
+            if not COMMAND_NAME.match(name) or name in found:
+                continue
+            hint = meta.get("argument-hint") or ("[arguments]" if "$ARGUMENTS" in text else "")
+            found[name] = {"name": name, "description": meta.get("description", "")[:600], "hint": hint,
+                           "source": "skill", "support": "prompt", "scope": "project",
+                           "path": str(path.relative_to(project_dir))}
+    return list(found.values())
+
+
+def normalize_command(text, names=None):
+    """`/speckit.plan args` → `/speckit-plan args`: Spec Kit's dot names map to the installed skill names."""
+    match = re.match(r"^(\s*)/(speckit(?:\.[A-Za-z0-9-]+)+)(?=\s|$)", text or "")
+    if not match:
+        return text
+    name = match.group(2).replace(".", "-")
+    if names is not None and name not in names:
+        return text
+    return f"{match.group(1)}/{name}{text[match.end():]}"
+
+
+def new_spec(project_dir, since):
+    """The single spec/protocol directory under specs/ created or started during this turn, or ''."""
+    if not project_dir or not since:
+        return ""
+    root = Path(project_dir) / "specs"
+    if not root.is_dir():
+        return ""
+    found = []
+    for path in root.iterdir():
+        files = [path / name for name in CANONICAL] if path.is_dir() else []
+        stamps = [item.stat().st_mtime for item in files if item.is_file()]
+        if stamps and min(stamps) >= since:
+            found.append(path)
+    return valid_spec(project_dir, str(found[0].relative_to(Path(project_dir)))) if len(found) == 1 else ""
+
+
+def _mode_for_spec(project_dir, spec):
+    path = Path(project_dir) / spec
+    if (path / "exploration.md").is_file():
+        return {"mode": "research", "variant": "exploratory", "reason": "new exploration log"}
+    if (path / "protocol.md").is_file() or (path / "assessment.md").is_file():
+        return {"mode": "research", "variant": "confirmatory", "reason": "new research protocol"}
+    return {"mode": "software", "variant": "", "reason": "new spec"}
+
+
+def after_turn(state, decision, reply, project_dir=None, since=None):
+    """New thread state and the agent's accepted correction (Decision or None) after a completed turn.
+
+    Markers are optional: a spec directory created during the turn binds itself (continuation without markers)."""
     markers = router.parse_markers(reply)
     if "spec" in markers:
         markers["spec"] = valid_spec(project_dir, markers["spec"])
         if not markers["spec"]:
             markers.pop("spec")
+    if "spec" not in markers and not (load_state(state) or {}).get("spec"):
+        spec = new_spec(project_dir, since)
+        if spec:
+            markers["spec"] = spec
+            markers.setdefault("mode", _mode_for_spec(project_dir, spec))
     agent = router.agent_mode(decision, markers)
     new = router.next_state(load_state(state), decision, markers)
     if new is not None:

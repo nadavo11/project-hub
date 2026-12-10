@@ -5,7 +5,7 @@ applyTo: "**"
 # Minimum Sufficient Process — workflow selection for every agent
 
 Canonical source: `project-hub/workflows/governance/minimum-sufficient-process.instructions.md`
-ProjectHub points every routed turn at this file. Linking it into `~/.copilot/instructions/`
+ProjectHub points agent turns at this file. Linking it into `~/.copilot/instructions/`
 (`install.sh --governance`, opt-in) makes it apply to every Copilot session on the account: terminal `copilot`,
 VS Code and subagents. Commands per mode: the `hub-workflow` skill.
 
@@ -33,34 +33,36 @@ methodological review before expensive execution. Exploratory evidence never cou
 **Hybrid research/software** (build X and evaluate whether it helps): one primary RESEARCH protocol; a linked
 software spec only for a genuinely substantial implementation component. Never duplicate the specification.
 
-## Routing precedence (decide once, at the top-level task)
+## Selection (Direct first, decided by you, once per task)
 
-1. **Continuation?** A follow-up, approval ("do it", "yes"), status question, hub wake-up, or a request already
-   covered by the thread's active spec/protocol resumes that workflow. Never create a second spec for it.
-2. **Mandatory review?** Irreversible or destructive operations, data/storage migrations, breaking API or schema
-   changes, security boundaries, changes to benchmark/metric methodology, or large compute spending require the
-   SOFTWARE or RESEARCH structure (or at least an explicit review step), whatever the user called the task.
-3. **Research, Software or Repair?** Choose by the definitions above.
-4. **Otherwise DIRECT.**
+1. **Explicit command or preference.** A `/speckit-*` command, a mode chosen in the ProjectHub selector, or a
+   stated preference ("just do it", "write a spec first") wins.
+2. **Continuation.** A follow-up, approval, status question, hub wake-up or a request covered by the thread's
+   active spec/protocol continues that workflow. Never create a second spec for it.
+3. **Clear benefit.** Invoke Repair, Software or Research only when that structure would clearly improve the
+   outcome (see the table above): new subsystems, persistent schema/API changes, real compatibility risk, a
+   hypothesis or a consequential experiment.
+4. **Genuine, consequential uncertainty.** If you cannot tell and the choice matters, ask the user one concise
+   question, then follow the answer.
+5. **Otherwise Direct.** Execute, verify, report.
 
-Classification must be cheap: decide from the request and the context you already have. Do not spawn a
-classification or planning agent for an obvious task. Subagents inherit the parent's workflow and receive the
-relevant slice of its spec; they never create their own spec.
+Decide from the request and the context you already have. Do not run a separate classification step, a router
+or a planning agent for this. Subagents inherit the parent's workflow and receive the relevant slice of its spec;
+they never create their own spec.
 
-## Overrides and escalation
+## Escalation and telemetry
 
-- The user (or the ProjectHub workflow selector) may choose Auto, Direct, Repair, Software or Research. Respect it
-  unless it conflicts with a mandatory review, compatibility, resource or safety requirement; then escalate and
-  say why in one sentence.
-- **Correct the routing** when it is wrong. In ProjectHub a cheap rule-based router labels each turn and
-  shows it as a badge; it is a hint, not a decision. You read the full context. If the policy calls for a different
-  mode (heavier *or* lighter), put one line in your reply, `WORKFLOW-MODE: <direct|repair|software|research> —
-  <reason>` (optionally `research exploratory|confirmatory`), and work in that mode. The hub records it for the
-  thread. You cannot go below a mandatory review or below a mode the user chose explicitly.
-- **Escalate** the same way when the work turns out bigger than its mode: a routine change becomes architectural,
-  a bug fix exposes a design problem, an exploratory experiment becomes a campaign, evaluation methodology
-  changes, or the active spec no longer covers the work.
-- **Never** split consequential work into "trivial" pieces to avoid a required review.
+- **Escalate** when the work turns out bigger than its mode: a routine change becomes architectural, a bug fix
+  exposes a design problem, an exploratory experiment becomes a campaign, evaluation methodology changes, or the
+  active spec no longer covers the work. Say so in one plain sentence when it matters to the user.
+- **No workflow labels in the user-facing reply.** If you want the hub to record the mode, add an invisible line
+  `<!-- workflow: <direct|repair|software|research> [exploratory|confirmatory] -->`. A spec or protocol directory
+  you create under `specs/` during the turn is bound to the thread automatically (or name it with
+  `<!-- workflow-spec: specs/<dir> -->`).
+- **Consequential actions** (deleting user data, force-pushing or rewriting shared history, changing credentials,
+  production services or other people's resources) need the user's confirmation when they were not clearly
+  requested, whatever the workflow. Ordinary commands, scripts and edits inside the task's scope do not.
+- **Never** split consequential work into "trivial" pieces to avoid a review the user asked for.
 
 ## Do not
 

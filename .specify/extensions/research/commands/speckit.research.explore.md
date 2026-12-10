@@ -21,8 +21,8 @@ Resolve `FEATURE_DIR` once, in this order, and use it for every file below:
 3. Otherwise (first command of a new study only) create `specs/<YYYYMMDD-HHMMSS>-<slug>/` with a 2–4 word
    kebab-case slug. Never reuse or overwrite another study's directory.
 
-Do **not** write `.specify/feature.json` (other agents may be working in this repository). When you finish, print a
-final line `WORKFLOW-SPEC: <FEATURE_DIR relative to the repository root>` so ProjectHub can bind the thread to it.
+Do **not** write `.specify/feature.json` (other agents may be working in this repository). When you finish, you may add an
+optional invisible line `<!-- workflow-spec: <FEATURE_DIR relative to the repository root> -->` (ProjectHub also binds a directory created during the turn automatically).
 
 ## Scientific rules (apply throughout)
 

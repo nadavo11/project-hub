@@ -1265,7 +1265,9 @@ const hubAgents = (() => {
             return match && !message.readOnly ? match[1] : null;
         }
         function rankCommand(command, query) {
-            const name = command.name.toLowerCase(), q = query.toLowerCase();
+            const name = command.name.toLowerCase();
+            let q = query.toLowerCase();
+            if (q.startsWith('speckit.') && !name.includes('.')) q = q.replace(/\./g, '-');
             if (!q) return 1;
             if (name === q) return 100;
             if (name.startsWith(q)) return 80 - name.length / 100;

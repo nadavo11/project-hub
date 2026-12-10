@@ -26,6 +26,21 @@ class AgentStoreTests(unittest.TestCase):
     def submit(self, thread, content="Do this", nonce="one"):
         return self.store.submit(thread["id"], {"text": content, "nonce": nonce})
 
+    def test_credentials_are_redacted_before_they_are_stored(self):
+        token = "github_pat_" + "A1b2C3d4" * 10
+        thread = self.store.create_thread(1, {"title": f"use {token}"})
+        message = self.submit(thread, f"store ghp_{'Z9y8' * 9} and {token}", nonce="secret")
+        again = self.submit(thread, f"store ghp_{'Z9y8' * 9} and {token}", nonce="secret")
+        self.assertEqual(again["id"], message["id"])
+        job = self.store.claim()
+        self.store.record(job, "tool", "c1", text=f"echo {token}", data={"out": token})
+        with self.store.connect() as db:
+            dump = "\n".join(str(tuple(row)) for table in ("threads", "messages", "events")
+                             for row in db.execute(f"SELECT * FROM {table}"))
+        self.assertNotIn("A1b2C3d4A1b2", dump)
+        self.assertNotIn("Z9y8Z9y8", dump)
+        self.assertIn("[REDACTED-SECRET]", dump)
+
     def test_thread_model_must_be_in_fetched_list_and_reaches_the_job(self):
         with patch("agent_chat.fetch_models", return_value=[{"id": "gpt-x", "name": "GPT X", "cost": "low", "default": False}]):
             with self.assertRaises(ValueError):

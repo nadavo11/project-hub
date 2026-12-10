@@ -8,8 +8,9 @@ ProjectHub coordinator (agent_worker.py) and from a terminal:
     python3 workflow_router.py route "Add a notebooks subsystem" [--mode auto] [--previous software] [--json]
 
 Precedence: continuation → mandatory review → research / software / repair → direct.
-The router proposes; the agent, which reads the policy and the full context, may correct it with
-`WORKFLOW-MODE: <mode> — <reason>` (parsed by the hub; it can never go below a mandatory review).
+Since iteration 3 the default hub policy is Direct-first agent judgment (HUB_WORKFLOW_ROUTER=agent): this rule
+router only records an advisory label (telemetry). Agents may record their mode with an optional invisible
+`<!-- workflow: <mode> -->` line (the visible `WORKFLOW-MODE:` form is still parsed).
 """
 import argparse
 import json
@@ -370,9 +371,11 @@ def next_state(state, decision, markers=None):
 
 
 # ---- agent-facing guidance (kept short: it is added to every routed turn) --------------------------------
-MODE_RX = re.compile(r"^\s*\**WORKFLOW-(?:MODE|ESCALATE):\**\s*(direct|repair|software|research)\b"
-                     r"(?:\s*[·/(]?\s*(exploratory|confirmatory)\)?)?(?:\s*[·:\-—–]+\s*(.*))?$", _I)
-SPEC_RX = re.compile(r"^\s*WORKFLOW-SPEC:\s*`?([A-Za-z0-9_./-]+?)`?\s*$", re.M)
+# Markers are optional telemetry. The invisible HTML-comment form (`<!-- workflow: research -->`) is preferred so
+# nothing workflow-related shows in the user-facing reply.
+MODE_RX = re.compile(r"^\s*(?:<!--\s*)?\**WORKFLOW(?:-MODE|-ESCALATE)?:\**\s*(direct|repair|software|research)\b"
+                     r"(?:\s*[·/(]?\s*(exploratory|confirmatory)\)?)?(?:\s*[·:\-—–]+\s*(.*?))?\s*(?:-->)?\s*$", _I)
+SPEC_RX = re.compile(r"^\s*(?:<!--\s*)?WORKFLOW-SPEC:\s*`?([A-Za-z0-9_./-]+?)`?\s*(?:-->)?\s*$", re.M | _I)
 
 
 def agent_mode(decision, markers):
@@ -476,33 +479,30 @@ AGENT_MODES = {
 
 
 def agent_guidance(state=None, project_dir=None, hub=ROOT):
-    """Architecture C: the agent selects its own workflow, Direct first. No rule-router verdict is shown."""
+    """Direct-first agent judgment (the default policy). No rule-router verdict and no mandatory marker."""
     state = state if isinstance(state, dict) and state.get("mode") in MODES else None
     current = ""
     if state:
-        current = (f"This thread's active workflow: {LABELS[state['mode']].upper()}"
+        current = (f"This thread has an active {LABELS[state['mode']].lower()} workflow"
                    + (f" ({state.get('variant')})" if state.get("variant") else "")
-                   + (f", spec `{state['spec']}` (SPECIFY_FEATURE_DIRECTORY is set)" if state.get("spec") else "")
-                   + ". Continue it when this request is part of it (no marker needed); a small self-contained request "
-                   "can be done directly.\n")
+                   + (f" with spec `{state['spec']}` (SPECIFY_FEATURE_DIRECTORY is set)" if state.get("spec") else "")
+                   + ": continue it when this request belongs to it; a small self-contained request can be done "
+                   "directly.\n")
     has_kit = bool(project_dir) and (Path(project_dir) / ".specify").is_dir()
     kit = "" if has_kit else (f" Spec Kit is not initialised here: use the templates in `{Path(hub) / '.specify' / 'templates'}` "
                               f"and `{Path(hub) / 'workflows' / 'speckit-research' / 'templates'}`.")
     modes = "\n".join(f"- {text}" for text in AGENT_MODES.values())
-    return (f"WORKFLOW: YOU DECIDE (Direct by default)\n{current}"
-            "Work in DIRECT mode — execute, verify, report; no spec, plan or task files, no approval gates — unless the "
-            f"Minimum Sufficient Process policy (`{Path(hub) / POLICY}`) clearly requires more structure. Decide from the "
-            "request and the context you already have; do not spawn a classification agent. Escalate only when the extra "
-            "structure would change the outcome: an unnecessary spec costs the operator time and is not a safeguard. "
-            "If you escalate, put `WORKFLOW-MODE: <repair|software|research> — <reason>` on its own line in your reply "
-            "and follow that mode:\n"
-            f"{modes}\n"
-            "New spec/protocol directories go under `specs/` with a timestamp prefix; put `WORKFLOW-SPEC: <dir>` on its own "
-            f"line so the hub binds it to this thread; run Spec Kit scripts with SPECIFY_FEATURE_NO_PERSIST=1.{kit}\n"
-            "Consequential actions (destructive deletes, git push or history rewrites, schema/migration or public API "
-            "changes, security exposure, credentials, service control, opaque execution) are checked by the hub when you "
-            "run them and may need the operator's approval whatever the workflow; if one is refused, ask instead of "
-            "working around it.\n")
+    return ("WORKFLOW (Minimum Sufficient Process, Direct first)\n" + current +
+            "Choose the process yourself, in this order: (1) an explicit command or stated preference wins; "
+            "(2) continue an existing spec/protocol when the request is part of it; (3) invoke a structured workflow "
+            "only when it clearly improves the outcome; (4) if the choice is genuinely uncertain and consequential, "
+            "ask one concise question; (5) otherwise work directly — execute, verify, report, with no spec, plan or "
+            "task files. Decide from the context you already have; never run a separate classification step. "
+            f"Policy: `{Path(hub) / POLICY}`. Structured workflows:\n{modes}\n"
+            "New spec/protocol directories go under `specs/` with a timestamp prefix (the hub binds a new one to this "
+            f"thread automatically); run Spec Kit scripts with SPECIFY_FEATURE_NO_PERSIST=1.{kit} Do not announce the "
+            "chosen workflow unless it helps the user; an optional invisible `<!-- workflow: <mode> -->` line is "
+            "enough for telemetry.\n")
 
 
 def main(argv=None):

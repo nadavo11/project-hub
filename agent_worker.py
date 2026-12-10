@@ -140,6 +140,19 @@ def _text(value):
 
 
 # ---------------------------------------------------------------------------------------------------------------
+def acp_policy_args(environ=None):
+    """Opt-in Copilot-native enforcement for ACP hosts (enforced by the runtime, not by hub pattern matching).
+
+    HUB_ACP_SANDBOX=1 runs shell commands in Copilot's OS sandbox (bubblewrap on Linux; needs slirp4netns for
+    network). HUB_ACP_DENY_TOOLS holds newline- or ';'-separated --deny-tool rules, e.g. `shell(git push)`."""
+    environ = os.environ if environ is None else environ
+    args = ["--sandbox"] if environ.get("HUB_ACP_SANDBOX", "").strip().lower() in {"1", "on", "true", "yes"} else []
+    for rule in re.split(r"[;\n]", environ.get("HUB_ACP_DENY_TOOLS", "")):
+        if rule.strip():
+            args += ["--deny-tool", rule.strip()[:200]]
+    return args
+
+
 # Copilot ACP transport: one long-lived `copilot --acp` host per active thread, reused across turns.
 
 VENDOR = "github.com/copilot"
@@ -270,7 +283,7 @@ class AcpHost:
                     "HUB_THREAD_ID": str(thread), "HUB_DATA_DIR": str(DATA)})
         env.update(self.extra_env)
         self.client = ACPClient(
-            [executable, "--acp", "--no-auto-update", "--no-color"], self.cwd, env,
+            [executable, "--acp", "--no-auto-update", "--no-color", *acp_policy_args()], self.cwd, env,
             on_notification=self.on_notification, on_request=self.on_request,
             log_path=self.store.directory / "acp-logs" / f"thread-{thread}.log",
             redact=(self.store.key, self.token),
@@ -1029,7 +1042,10 @@ class Coordinator:
         if match:
             name = match.group(1)
             listing = host.commands if host.commands is not None else self.store.get_cache("commands:copilot", [])
-            if name in {item.get("name") for item in listing or [] if isinstance(item, dict)}:
+            known = {item.get("name") for item in listing or [] if isinstance(item, dict)}
+            # Project skills (e.g. /speckit-*) are native runtime commands even before the runtime lists them.
+            known |= {item["name"] for item in workflow_hub.project_commands(project_directory(job.get("project", "")) or None)}
+            if name in known:
                 support = COMMAND_SUPPORT.get(name, {})
                 if support.get("support") == "unsupported":
                     raise UnsupportedCommand(f"/{name} is not available in hub threads: {support.get('reason')}")
@@ -1039,6 +1055,12 @@ class Coordinator:
         return text, None
 
     def run_job(self, job):
+        try:
+            project_dir = project_directory(job.get("project", "")) or None
+            names = {item["name"] for item in workflow_hub.project_commands(project_dir)} if project_dir else None
+            job["text"] = workflow_hub.normalize_command(job.get("text") or "", names)
+        except Exception:
+            LOG.exception("Slash command normalisation failed for job %s", job.get("id"))
         decision = self.prepare_workflow(job)
         if decision is not None:
             self.workflow_decisions[job["id"]] = decision
@@ -1056,7 +1078,7 @@ class Coordinator:
         decision = self.workflow_decisions.pop(job["id"], None)
         if decision is not None:
             self.finish_workflow(job, decision, response)
-        self.store.finish(job, "done", response=response)
+        self.store.finish(job, "done", response=workflow_hub.strip_telemetry(response))
 
     def prepare_workflow(self, job):
         """Route the turn (HUB_WORKFLOW_ROUTER); never let routing break a turn."""
@@ -1066,6 +1088,7 @@ class Coordinator:
             if decision is None:
                 return None
             job["workflow_block"] = block
+            job["workflow_since"] = time.time() - 1
             job["workflow_env"] = workflow_hub.host_env(job.get("workflow_state"), project_dir)
             self.store.record(job, "workflow", "route", text=decision.label, status=workflow_hub.flag(),
                               data=workflow_hub.event_data(decision, block))
@@ -1082,7 +1105,7 @@ class Coordinator:
                 return
             project_dir = project_directory(job.get("project", "")) or None
             before = workflow_hub.load_state(self.store.workflow_state(job["thread"]))
-            state, agent = workflow_hub.after_turn(before, decision, reply, project_dir)
+            state, agent = workflow_hub.after_turn(before, decision, reply, project_dir, job.get("workflow_since"))
             self.store.set_workflow_state(job["thread"], state)
             update = {}
             if agent is not None and (agent.mode, agent.variant) != (decision.mode, decision.variant):

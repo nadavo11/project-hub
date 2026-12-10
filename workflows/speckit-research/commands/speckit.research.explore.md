@@ -21,8 +21,8 @@ Resolve `FEATURE_DIR` once, in this order, and use it for every file below:
 3. Otherwise (first command of a new study only) create `specs/<YYYYMMDD-HHMMSS>-<slug>/` with a 2–4 word
    kebab-case slug. Never reuse or overwrite another study's directory.
 
-Do **not** write `.specify/feature.json` (other agents may be working in this repository). When you finish, print a
-final line `WORKFLOW-SPEC: <FEATURE_DIR relative to the repository root>` so ProjectHub can bind the thread to it.
+Do **not** write `.specify/feature.json` (other agents may be working in this repository). When you finish, you may add an
+optional invisible line `<!-- workflow-spec: <FEATURE_DIR relative to the repository root> -->` (ProjectHub also binds a directory created during the turn automatically).
 
 ## Scientific rules (apply throughout)
 
@@ -44,8 +44,8 @@ final line `WORKFLOW-SPEC: <FEATURE_DIR relative to the repository root>` so Pro
 4. Fill **Observations** (measured, with numbers and artifact paths), **Interpretation** (clearly marked hypotheses),
    and **Candidate hypotheses** worth confirming.
 5. If the findings would support a consequential claim (superiority, a paper-level result, a significant compute or
-   method commitment), do not claim it: recommend escalating to confirmatory research and print
-   `WORKFLOW-MODE: research confirmatory — <reason>`.
+   method commitment), do not claim it: recommend escalating to confirmatory research
+   (optionally add the invisible line `<!-- workflow: research confirmatory -->`).
 
 ## Next
 
