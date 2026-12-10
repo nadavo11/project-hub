@@ -43,3 +43,10 @@ PNG + `@1100`/`@400` previews, a staged GIF + MP4 and a `STYLE.md` (research pre
 - **HTML players and explorers:** use `artifact` with `{"path": ".../refraction.html", "height": 560}`. The artifact is
   a sandboxed iframe with no network, so every asset is inlined.
 - **GIFs:** use `images`. There is no native video block, so wrap MP4 files in the HTML player.
+
+### Style demos (no research content)
+
+`examples/illustration/demo/<style>/` holds one standalone portfolio piece per style, each on a full-bleed coloured
+ground (no white paper): lighthouse blueprint, island overlay map, Bauhaus jazz poster, isometric floating café,
+flat-vector mountain lake, riso "Night Owls", soft-3D "PLAY". Each `make_*.py` shows how to replace the engine's
+default paper/backdrop (subclassed in the script; engines untouched) — see its `NOTES.md`.
