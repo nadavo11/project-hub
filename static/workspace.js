@@ -1107,7 +1107,7 @@
                 const today = date.toDateString() === new Date().toDateString();
                 const concise = date.toLocaleString([], { hour: '2-digit', minute: '2-digit',
                     ...(!today ? { month: 'short', day: 'numeric', ...(date.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) } : {}) });
-                meta.append(el('b', '', message.author), el('time', '', concise, { datetime: date.toISOString(), title: date.toLocaleString() }));
+                meta.append(el('b', '', message.author), el('time', '', concise, { datetime: date.toISOString(), title: date.toLocaleString() }), window.hubCopy.button(() => message.text, 'Copy message'));
                 const msgText = el('div', 'msg-text md-host'); richText(msgText, message.text);
                 body.append(meta, msgText);
                 node.append(avatar, body, button('×', 'icon-btn danger', () => deleteItem('chat', message.id), { 'aria-label': 'Move message to Trash' }));

@@ -1005,6 +1005,11 @@ class HTTPTests(unittest.TestCase):
         status, _ = self.request(f"/api/log/{entry['number']}", "DELETE", origin)
         self.assertEqual(status, 400)
 
+    def test_project_banners_are_served_and_contained(self):
+        self.assertEqual(self.request("/banners/default.svg")[0], 200)
+        for path in ("/banners/missing.svg", "/banners/../server.py", "/banners/%2E%2E/server.py"):
+            self.assertEqual(self.request(path)[0], 404, path)
+
     def test_log_assets_are_contained_and_inert(self):
         assets = self.root / "log-assets"
         assets.mkdir()

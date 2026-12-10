@@ -640,7 +640,7 @@
         const nav = el('div', 'log-doc-nav');
         nav.append(el('a', 'back-link', '← All entries', { href: '#log' }));
         const actions = el('div', 'iss-actions');
-        actions.append(button('Edit', 'btn btn-secondary btn-sm', () => renderForm(entry)), button('Delete', 'btn btn-danger btn-sm', remove));
+        actions.append(window.hubCopy.button(() => [`# log#${entry.number} ${entry.title}`, entry.summary, entry.body].filter(Boolean).join('\n\n'), 'Copy report as Markdown'), button('Edit', 'btn btn-secondary btn-sm', () => renderForm(entry)), button('Delete', 'btn btn-danger btn-sm', remove));
         nav.append(actions);
         const title = el('div', 'dt-title');
         title.append(el('span', 'dt-num', `log#${entry.number}`), el('h2', '', entry.title));

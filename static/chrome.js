@@ -161,3 +161,38 @@ const hubChrome = (() => {
 
     return { toggleSidebar, closeOverlay, sidebarState };
 })();
+
+// Small "copy" button shared by chat messages and log reports.
+window.hubCopy = (() => {
+    'use strict';
+    const COPY = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
+    const DONE = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+    async function write(value) {
+        try { await navigator.clipboard.writeText(value); return true; } catch { /* insecure context: fall back */ }
+        const area = document.createElement('textarea');
+        area.value = value; area.style.cssText = 'position:fixed;opacity:0';
+        document.body.append(area); area.select();
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch { ok = false; }
+        area.remove();
+        return ok;
+    }
+    function button(getText, label = 'Copy') {
+        const btn = document.createElement('button');
+        btn.type = 'button'; btn.className = 'copy-btn';
+        btn.title = label; btn.setAttribute('aria-label', label);
+        btn.innerHTML = COPY;
+        let timer;
+        btn.addEventListener('click', async event => {
+            event.stopPropagation();
+            const ok = await write(String(getText() ?? ''));
+            clearTimeout(timer);
+            btn.innerHTML = ok ? DONE : COPY;
+            btn.classList.toggle('is-done', ok);
+            btn.title = ok ? 'Copied' : 'Copy failed';
+            timer = setTimeout(() => { btn.innerHTML = COPY; btn.classList.remove('is-done'); btn.title = label; }, 1400);
+        });
+        return btn;
+    }
+    return { button };
+})();

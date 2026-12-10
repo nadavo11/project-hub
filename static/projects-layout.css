@@ -3,6 +3,7 @@
 .card-tools { position: absolute; z-index: 2; top: 5px; left: 50%; display: flex; gap: 2px; padding: 2px; border: 1px solid var(--glass-edge); border-radius: 999px; background: color-mix(in srgb, var(--surface) 82%, transparent); backdrop-filter: blur(12px); box-shadow: 0 4px 14px rgb(0 0 0 / 10%); opacity: 0; transform: translate(-50%, -6px) scale(.92); pointer-events: none; transition: opacity 160ms ease, transform 260ms var(--ease-out); }
 .card:is(:hover, :focus-within) > .card-tools, .card-chosen > .card-tools { opacity: 1; transform: translate(-50%, 0) scale(1); pointer-events: auto; }
 .card-tool { display: grid; place-items: center; width: 30px; height: 24px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--muted); }
+.card-tool { scroll-margin-top: 96px; }
 .card-tool svg { width: 15px; height: 15px; }
 .card-tool:hover, .card-tool:focus-visible { background: var(--hover); color: var(--text); }
 .card-grip { cursor: grab; touch-action: none; }

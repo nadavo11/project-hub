@@ -2099,6 +2099,7 @@ const hubAgents = (() => {
                 pill.hidden = true;
                 pill.title = 'Runs after the current turn finishes';
                 author.append(pill);
+                author.append(window.hubCopy.button(() => (messageStore.get(item.id) || item).text, 'Copy message'));
                 body.append(author, text);
                 let avatar;
                 if (hub) {

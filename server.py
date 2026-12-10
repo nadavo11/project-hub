@@ -1216,6 +1216,10 @@ class Handler(BaseHTTPRequestHandler):
                         and vendor_file.is_file() and vendor_file.suffix in {".js", ".css", ".woff2"}):
                     kind = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2"}[vendor_file.suffix]
                     files[path] = (vendor_file, kind)
+            banner_dir = (ROOT / "static/banners").resolve()
+            banner = (banner_dir / path.removeprefix("/banners/")).resolve()
+            if path.startswith("/banners/") and banner.parent == banner_dir and banner.suffix == ".svg" and banner.is_file():
+                files[path] = (banner, "image/svg+xml")
             if path.startswith("/color-pursuit/"):
                 relative = path.removeprefix("/color-pursuit/") or "index.html"
                 report_file = (COLOR_REPORT / relative).resolve()

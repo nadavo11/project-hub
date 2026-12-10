@@ -95,6 +95,7 @@ const labels = { ready: 'Running', stopped: 'On demand', starting: 'Starting', e
 const icons = {
     'disaster-explorer': ['m2 8 10-5 10 5-10 5Z', 'm2 12 10 5 10-5', 'm2 16 10 5 10-5'],
     georefer: ['M3 4h7v16H3Z', 'M14 4h7v16h-7Z', 'circle:6.5,9,1.5', 'circle:17.5,15,1.5', 'M8 10l8 4'],
+    'color-pursuit': ['M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2s-.7-1.6-.7-2.6c0-1 .8-1.7 1.8-1.7H17a4 4 0 0 0 4-4c0-4-4-7.7-9-7.7Z', 'circle:7.5,11,1', 'circle:10,7,1', 'circle:15,7,1'],
     'prior-art': ['M11 21H5V3h9l5 5v3M14 3v5h5', 'M8 12h3M8 16h2', 'M19 19l3 3', 'circle:16,16,4'],
     'research-radar': ['circle:12,12,9', 'circle:12,12,5', 'M12 12l7-7'],
     aerial: ['circle:12,12,8', 'circle:12,12,3', 'M12 1v4M12 19v4M1 12h4M19 12h4'],
@@ -185,19 +186,64 @@ async function fetchProjects() {
     }
 }
 
+const profiles = {
+    'color-pursuit': { color: '#e0527a', kicker: 'Perception · Art', goal: 'Understand where an artist lets an outline dissolve, and why it still reads.', tags: ['Lost edges', 'Study protocol', 'Gallery'] },
+    'prior-art': { color: '#9266ce', kicker: 'Literature', goal: 'Map what is already known about fine and coarse geo-localization before building.', tags: ['Slideshows', 'Survey', 'Benchmarks'] },
+    'disaster-explorer': { color: '#e2693a', kicker: 'Dataset', goal: 'Read damage in post-disaster imagery against historical reference geometry.', tags: ['Before / after', 'Annotations', 'Geometry'] },
+    georefer: { color: '#2e9bd6', kicker: 'Experiment', goal: 'Test whether language alone can locate the same physical point across views.', tags: ['Language', 'Cross-view', '4 conditions'] },
+    'research-radar': { color: '#2c8798', kicker: 'Discovery', goal: 'Turn sources into falsifiable research opportunities, then try to break them.', tags: ['Evidence', 'Adversarial audit', 'Falsification'] },
+    aerial: { color: '#3977d8', kicker: 'Workbench', goal: 'Compare drone and aerial datasets and diagnose coarse localization.', tags: ['Datasets', 'Diagnostics', 'Drone'] },
+    'video-agents': { color: '#c75a83', kicker: 'Agents', goal: 'Search long video for evidence with cooperating visual agents.', tags: ['Visual search', 'Evidence', 'Agents'] },
+    sample4geo: { color: '#248b7f', kicker: 'Retrieval', goal: 'Match drone views to satellite tiles and inspect what the embeddings encode.', tags: ['Drone → satellite', 'Embeddings', 'Benchmarks'] },
+    pointmatching: { color: '#7a5ce0', kicker: 'Correspondence', goal: 'Match points across image pairs with real models and judge the evidence.', tags: ['Real inference', 'Inliers', 'Evidence'] },
+    'roma-v2': { color: '#d9822f', kicker: 'Failure atlas', goal: 'Find where dense matching breaks on historical imagery, and why.', tags: ['Dense warps', 'Uncertainty', 'Failures'] },
+    'temporal-survival': { color: '#b79a2a', kicker: 'Study', goal: 'Measure which image features survive decades of change.', tags: ['Time series', 'Landmarks', 'Survival'] },
+    'pointing-atlas': { color: '#2fa58a', kicker: 'Grounding', goal: 'Inspect how GAGeo grounds objects, and where its geometry fails.', tags: ['Grounding', 'Camera geometry', 'Failures'] },
+    'describe-atlas': { color: '#b457d6', kicker: 'Language × Vision', goal: 'Ask how much spatial information survives when a region becomes a description.', tags: ['DAM-3B', 'vs DINOv2', 'Language atlas'] },
+    crossview: { color: '#b17436', kicker: 'Explorer', goal: 'Search full reference maps from UAV views and audit the matches.', tags: ['UAV', 'Reference maps', 'Landmarks'] },
+    orthotrack: { color: '#4a67e7', kicker: 'Tracking', goal: 'Track a drone against orthophotos and compare historical experiments.', tags: ['Tracking', 'Orthophoto', 'Evaluation'] },
+};
+
 function makeCard(project) {
+    const profile = profiles[project.id] || { color: '#4a67e7', kicker: 'Project', goal: '', tags: [] };
     const card = element('article', 'card');
     card.dataset.projectId = project.id;
+    card.style.setProperty('--project-color', profile.color);
+    const banner = element('div', 'card-banner');
+    const art = document.createElement('img');
+    art.src = profiles[project.id] ? `/banners/${project.id}.svg` : '/banners/default.svg';
+    art.alt = '';
+    // Servers started before the /banners route existed still serve the same files from log-assets.
+    art.addEventListener('error', () => {
+        const fallback = art.src.replace('/banners/', '/log-assets/project-banners/');
+        if (art.src !== fallback) art.src = fallback;
+    }, { once: true });
+    art.decoding = 'async';
     const icon = element('div', `card-icon ${project.id}`);
     icon.append(projectIcon(project.id));
     icon.setAttribute('aria-hidden', 'true');
-    const header = element('div', 'card-header');
-    const title = element('h3', '');
-    const description = element('p', 'card-description');
     const badge = element('div', 'card-state');
     const badgeText = element('span', '');
     badge.append(element('span', 'state-dot'), badgeText);
-    header.append(icon, title, badge);
+    const frame = element('span', 'card-art');
+    frame.append(art);
+    banner.append(frame, element('span', 'card-kicker', profile.kicker), badge, icon);
+    const body = element('div', 'card-body');
+    const header = element('div', 'card-header');
+    const title = element('h3', '');
+    header.append(title);
+    const description = element('p', 'card-description');
+    body.append(header, description);
+    if (profile.goal) {
+        const goal = element('p', 'card-goal');
+        goal.append(element('strong', '', 'Goal '), profile.goal);
+        body.append(goal);
+    }
+    if (profile.tags.length) {
+        const tags = element('ul', 'card-tags');
+        for (const tag of profile.tags) tags.append(element('li', '', tag));
+        body.append(tags);
+    }
     const message = element('p', 'card-message');
     message.setAttribute('aria-live', 'polite');
     const actions = element('div', 'card-actions');
@@ -223,7 +269,8 @@ function makeCard(project) {
         story.rel = 'noopener noreferrer';
         actions.append(story);
     }
-    card.append(header, description, message, actions);
+    body.append(message, actions);
+    card.append(banner, body);
     if (project.id === 'pointing-atlas') {
         const sections = element('nav', 'card-actions');
         sections.setAttribute('aria-label', 'Pointing Atlas workspaces');
@@ -238,7 +285,7 @@ function makeCard(project) {
             section.rel = 'noopener noreferrer';
             sections.append(section);
         }
-        card.append(sections);
+        body.append(sections);
     }
     if (project.id === 'describe-atlas') {
         const sections = element('nav', 'card-actions');
@@ -254,7 +301,7 @@ function makeCard(project) {
             section.rel = 'noopener noreferrer';
             sections.append(section);
         }
-        card.append(sections);
+        body.append(sections);
     }
     document.getElementById('projectsGrid').append(card);
     hubMotion.reveal(card, Math.min(cards.size * 40, 160));
